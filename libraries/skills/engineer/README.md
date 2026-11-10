@@ -18,3 +18,4 @@
 - [baoyu-skills](https://github.com/jimliu/baoyu-skills)
 - [everything-claude-code](https://github.com/affaan-m/everything-claude-code) - The agent harness performance optimization system. Skills, instincts, memory, security, and research-first development for Claude Code, Codex, Opencode, Cursor and beyond.
 - [agent-skills](https://github.com/addyosmani/agent-skills) - Production-grade engineering skills for AI coding agents.
+- [baoyu-skills](https://github.com/JimLiu/baoyu-skills) - Skills shared by Baoyu for improving daily work efficiency with AI Agents (Claude Code, Codex, etc.).
