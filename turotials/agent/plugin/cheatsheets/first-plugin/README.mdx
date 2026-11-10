@@ -1,0 +1,263 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="first-plugin" title="标准与全景/第一个插件" name="Docs" />
+
+# 第一个插件
+
+1.1 看清了标准的边界，1.2 校验过清单——本课把三者拼成一个能真实运行的插件：组装最小可移植目录，登记进 Codex 的本地市场，安装并在新会话里验证技能生效。读完本课，你应能预测每一步的观察点：`codex plugin marketplace add` 之后 `list` 里出现市场，会话内 `/plugins` 里出现插件，新开会话后 `$技能名` 有输出、`/mcp` 里能看到插件带来的 MCP 服务器。
+
+先记住本课的分工：**目录结构可移植是 Agent Plugins 规范管的；发现、安装、启用是各客户端自定的**。规范明确不定义分发与安装，所以"第一个插件"选在官方支持 Agent Plugins 的 Codex 上演示；其他客户端各有自己的装载体系（例如 Claude Code 走 `.claude-plugin` 体系，见 [Claude Code 插件与市场](?path=/docs/claude-plugins--docs)）。
+
+```mermaid
+flowchart LR
+    A["组装目录<br/>plugin.json 必需<br/>skills/ 与 mcp.json 可选"] --> B["登记市场<br/>仓库放 marketplace.json<br/>codex plugin marketplace add"]
+    B --> C["安装启用<br/>会话内 /plugins<br/>安装并 Space 启用"]
+    C --> D["新会话验证<br/>$技能名 显式调用<br/>/mcp 看 MCP 服务器"]
+```
+
+| 回查点 | 结论 |
+| --- | --- |
+| 必需文件 | 只有 `plugin.json`；`skills/` 与 `mcp.json` 均可选，缺席不是错误 |
+| SKILL.md 必填 frontmatter | `name`（必须与所在目录名一致）+ `description` |
+| 市场文件位置 | 仓库 `.agents/plugins/marketplace.json`，或个人 `~/.agents/plugins/marketplace.json` |
+| 市场条目字段 | `name`、`source`、`policy.installation`、`policy.authentication`、`category` |
+| CLI 命令 | `codex plugin marketplace add` / `list` / `upgrade` / `remove` |
+| 会话命令 | `/plugins` 插件浏览器（Space 切换启停）；`/mcp` 查看活动 MCP 服务器 |
+| 技能调用 | 会话内 `$技能名` 显式调用，或由模型按 `description` 隐式触发 |
+| 磁盘缓存 | `~/.codex/plugins/cache/<市场>/<插件>/<版本>/`，local 插件版本号固定为 `local` |
+| IDE 扩展 | 不支持插件；用 Codex CLI 或 ChatGPT 桌面端 |
+
+## 快速上手
+
+前置状态：已安装 Codex CLI；只有保留可选的 `mcp.json` 时才需要 `npx`（Node.js）。下面的命令在手册工作区根目录执行，范例文件直接取自本课目录。
+
+组装 → 登记 → 安装 → 验证：
+
+```bash
+# 1) 组装：新建一个插件仓库，放入插件目录与市场文件
+mkdir -p my-plugins/plugins my-plugins/.agents/plugins
+cp -R cheatsheets/first-plugin/team-playbook my-plugins/plugins/team-playbook
+cp cheatsheets/first-plugin/marketplace.json my-plugins/.agents/plugins/marketplace.json
+
+# 2) 登记：把仓库根登记为 Codex 本地市场
+codex plugin marketplace add ./my-plugins
+codex plugin marketplace list    # 应看到 local-repo
+
+# 3) 安装：进入 codex 会话，输入 /plugins，
+#    在 local-repo 下找到 team-playbook 安装，Space 切到启用
+
+# 4) 验证：退出并重新运行 codex，在新会话输入
+#    $team-conventions
+```
+
+每步的可观察结果：
+
+- 登记：`marketplace list` 列出 `local-repo`；
+- 安装：`/plugins` 按市场分组显示插件（具体界面文案随版本略有差异，以当前版本为准）；
+- 验证：新会话中 `$team-conventions` 让模型加载技能正文，按约定输出分支命名、提交信息、PR 三条；若保留了 `mcp.json`，`/mcp` 里能看到 `team-files` 服务器。
+
+## 最小目录
+
+一个插件就是一个目录。规范只认三个固定发现位置：根目录的 `plugin.json`、根目录的 `skills/`（其直接子目录各算一个技能，不递归搜索更深层）、根目录的 `mcp.json`。官方示例仓库的判断同样直白：**最小的合法插件只需要 `plugin.json`**。目录内部引用路径必须以 `./` 开头、保持在插件根之内，不得用符号链接逃出插件根。
+
+本课范例 `team-playbook/` 的完整结构（`mcp.json` 与 `assets/` 仅为可选示例，可直接删除）：
+
+```text
+team-playbook/
+├── plugin.json               # 必需：插件清单
+├── mcp.json                  # 可选：MCP 服务器声明
+├── assets/
+│   └── README.md             # 仅因 mcp.json 示例引用而存在
+└── skills/
+    └── team-conventions/
+        └── SKILL.md          # 技能：name + description frontmatter + 正文
+```
+
+下面三个小节分别给出各文件的最小内容与判断要点。
+
+### plugin.json
+
+只有 `$schema` 与 `name` 是必填字段，最小合法清单就是两行：
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "team-playbook"
+}
+```
+
+`$schema` 的值必须精确到这一 URL，客户端据此选择本地校验规则，加载时不联网获取 schema。范例补了 `version`、`description`、`license` 三个可选元数据（见本课 `team-playbook/plugin.json`），让插件在市场上可读。字段的完整白名单、`name` 的命名规则与失败边界已在 [plugin.json](?path=/docs/plugin-manifest--docs) 一课逐条讲过，本课不再重复。
+
+### skills/team-conventions/SKILL.md
+
+技能是 `skills/` 的直接子目录，含一个 `SKILL.md` 即成立。frontmatter 两个字段必填：
+
+```markdown
+---
+name: team-conventions
+description: 输出本团队的工程约定速查（分支命名、提交信息、PR 要求）。当用户询问团队规范、准备提交代码或创建 PR 时使用。
+---
+
+# 团队工程约定
+（正文：给模型的执行指令）
+```
+
+两条硬判断：
+
+- **`name` 必须与所在目录名完全一致**（Agent Skills 规范原文：must match the parent directory name）。取值限小写字母、数字、连字符，1–64 字符，不得以连字符开头结尾或含连续连字符——和 `plugin.json` 的 `name` 规则同款。
+- **`description` 写"做什么 + 何时用"**（1–1024 字符）。模型按它决定何时触发技能，写成"关于团队规范的帮助"这类模糊描述，隐式触发就不可靠。
+
+`SKILL.md` 不符合 Agent Skills 规范时，客户端跳过该技能、继续加载插件其余部分——技能坏一层不拖垮插件。frontmatter 可选字段、渐进式披露与 `scripts/` `references/` `assets/` 目录约定属于编写 Skills 一课（[2.1](?path=/docs/writing-skills--docs)）。
+
+### mcp.json（可选）
+
+给插件挂 MCP 服务器时才需要它，位于插件根，顶层只有 `$schema` 与 `mcpServers` 两个合法键。最小 stdio 示例（见本课 `team-playbook/mcp.json`）：
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "team-files": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "${PLUGIN_ROOT}/assets"]
+    }
+  }
+}
+```
+
+四个要点：
+
+- stdio 服务器必填 `type`（`"stdio"`）与 `command`，`args`、`env`、`cwd` 可选；`$schema` 版本必须与 `plugin.json` 声明的一致（都是 1.0.0）。
+- MCP 配置只能放在 `mcp.json`，规范禁止在 `plugin.json` 里内联声明。
+- 规范保证客户端启动子进程时提供 `PLUGIN_ROOT`（插件根）与 `PLUGIN_DATA`（客户端分配的可写数据目录）；占位符只在 `args` 的字符串元素、`env` 的值和 `cwd` 中展开，`command` 本身与 `env` 的键不展开。
+- `env` 的键不得命名为 `PLUGIN_ROOT` 或 `PLUGIN_DATA`（schema 直接禁止）。
+
+本课不要求安装这个示例；不需要 MCP 就删掉 `mcp.json`，插件照样合法。三种传输类型、失败边界与调试属于接入 MCP 一课（[2.2](?path=/docs/mcp-servers--docs)），Codex 侧的 MCP 配置属于 [3.3](?path=/docs/codex-config-mcp--docs)。
+
+## 在 Codex 中安装
+
+市场、安装、启用都不是 Agent Plugins 规范的内容——规范只保证"这个目录是合法插件"。Codex 官方支持 Agent Plugins，本节路径全部出自 Codex 官方文档；装到其他客户端时命令不同，目录结构不变。
+
+### 市场文件与条目
+
+Codex 从市场目录发现插件，两个位置：
+
+- 仓库级：`$REPO_ROOT/.agents/plugins/marketplace.json`（Codex 同时兼容读取 `.claude-plugin/marketplace.json`）；
+- 个人级：`~/.agents/plugins/marketplace.json`。
+
+本课范例 `marketplace.json` 的完整内容：
+
+```json
+{
+  "name": "local-repo",
+  "interface": {
+    "displayName": "Local Example Plugins"
+  },
+  "plugins": [
+    {
+      "name": "team-playbook",
+      "source": {
+        "source": "local",
+        "path": "./plugins/team-playbook"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
+```
+
+条目字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `name` | 市场标识；启停配置里 `插件名@市场名` 的市场名就是它 |
+| `interface.displayName` | 可选；桌面端选择器里显示的市场名 |
+| `plugins[].name` | 插件名，对应插件 `plugin.json` 的 `name` |
+| `plugins[].source` | 来源对象：`local` / `git-subdir` / `url` / `npm` 四种类型 |
+| `plugins[].policy.installation` | `AVAILABLE` / `INSTALLED_BY_DEFAULT` / `NOT_AVAILABLE` |
+| `plugins[].policy.authentication` | `ON_INSTALL` 或首次使用时认证 |
+| `plugins[].category` | 分类；官方建议每条都写全 `policy` 与 `category` |
+
+`local` 来源的 `path` 最容易写错：以 `./` 开头、**相对市场所在仓库的根**（不是 `.agents/plugins/`），且不得越出仓库根——范例的 `./plugins/team-playbook` 对应仓库根下的 `plugins/team-playbook/`。其余三种来源：插件在仓库根时用 `"source": "url"`；`git-subdir` 给 `url` + `path` + 可选 `ref`/`sha`；`npm` 给 `package`（可选 `version`、`registry`）。分发渠道的选择与版本管理属于分发与版本一课（[7.3](?path=/docs/distribution-versioning--docs)）。解析不了的条目会被跳过，不影响市场里其他插件。
+
+### 登记与安装
+
+市场文件就位后，用 CLI 登记市场：
+
+```bash
+codex plugin marketplace add ./my-plugins   # 本地目录；也接受 owner/repo 或 Git URL
+codex plugin marketplace list               # 查看已登记市场
+codex plugin marketplace upgrade [名称]      # 刷新市场内容
+codex plugin marketplace remove <名称>       # 移除市场
+```
+
+安装与启用在会话内完成：输入 `/plugins` 打开插件浏览器，按市场分组浏览、查看详情、安装或卸载，Space 键切换启用/停用。装好后**必须新开一个会话**，插件自带的技能与工具才会出现。
+
+### 启停与缓存
+
+仓库内的启停写在 `.codex/config.toml`，键为 `插件名@市场名`：
+
+```toml
+[plugins."team-playbook@local-repo"]
+enabled = true
+```
+
+项目级配置只在受信任的项目中加载，优先级高于用户/云端/系统默认值；设为 `false` 只是不启用，Codex 仍可能安装或刷新插件文件。
+
+安装不是"原地引用"：Codex 把插件拷贝进 `~/.codex/plugins/cache/<市场名>/<插件名>/<版本>/`（`CODEX_HOME` 默认 `~/.codex`），local 来源的版本号固定为 `local`，运行时从缓存路径加载而非源目录。这个拷贝语义是本课最常见的"改了没生效"的根源，处理动作见常见问题。另外：IDE 扩展不支持插件，验证一律用 Codex CLI 或 ChatGPT 桌面端。
+
+## 验证加载
+
+四类观察手段，从行为到结构：
+
+- **显式调用**：新会话里输入 `$team-conventions`，模型加载技能正文并按指令输出三条约定；这是最直接的"装好了"证据。
+- **隐式触发**：不发 `$`，只描述任务（"我要提 PR 了"），模型按 `description` 自行判断是否调技能——`description` 写得越具体，触发越可靠。
+- **加载状态**：`/plugins` 看插件的安装与启用状态；`/mcp` 看活动 MCP 服务器——保留了 `mcp.json` 时，`team-files` 应出现在列表里。
+- **结构校验**：Agent Skills 官方工具校验单个技能 `skills-ref validate ./team-playbook/skills/team-conventions`；[agent-plugins-conformance](https://github.com/agentplugins/agent-plugins-conformance) 是标准层的一致性测试套件——装上它发布的四个 fixture 插件（core、recovery、invalid-mcp、reporting），让代理运行 `run-conformance` 技能产出 JSON 报告。注意它测的是**客户端**对规范的支持（技能发现、stdio MCP、无效配置恢复），不是单个插件目录的 linter；用它核对"你选的客户端行为与规范一致"。
+
+## 常见问题
+
+- 装好了，会话里 `$技能名` 却没有反应
+  新开一个 codex 会话再试——插件自带技能只在安装后的新会话中生效。仍不行时，用 `/plugins` 确认插件已安装且处于启用状态（Space 切换）。
+- 改了本地插件源码，行为没有任何变化
+  安装时插件被拷贝进 `~/.codex/plugins/cache/`，运行时从缓存加载，源目录改动不会自动跟随。重新执行安装（必要时先 `codex plugin marketplace upgrade`），再开新会话验证。
+- `marketplace add` 成功，但插件列表里少了某个条目
+  Codex 跳过解析失败的条目，而不是让整个市场失败。检查该条目的 `source.path`：是否以 `./` 开头、相对仓库根而非 `.agents/plugins/`、没有越出仓库根。
+- 技能始终不触发
+  先查 `SKILL.md` frontmatter 的 `name` 与所在目录名是否完全一致——不一致该技能即无效，客户端跳过它，插件其余部分照常加载；用 `skills-ref validate` 核对。再查 `description` 是否写清了"何时使用"，模糊描述会降低隐式触发率。
+
+## 总结回顾
+
+摘要：
+
+本课把清单、技能与市场拼成最小闭环：一个插件就是一个目录，`plugin.json` 必需，`skills/` 与 `mcp.json` 可选，路径以 `./` 开头且不越出插件根。技能的 `SKILL.md` 只需 `name` 与 `description` 两个必填 frontmatter 字段，`name` 必须与目录名一致，`description` 写"做什么 + 何时用"；技能无效只跳过自身，不拖垮插件。Codex 侧通过 `.agents/plugins/marketplace.json`（仓库级）或 `~/.agents/plugins/marketplace.json`（个人级）声明市场，条目写全 `name`、`source`、`policy` 与 `category`；`codex plugin marketplace add` 登记、`/plugins` 安装并启用、`.codex/config.toml` 按 `插件名@市场名` 启停。安装内容拷贝进 `~/.codex/plugins/cache/`（local 版本固定为 `local`），必须新开会话才生效；验证靠 `$技能名`、`/plugins`、`/mcp` 与 `skills-ref validate`。
+
+一句话：
+
+> 目录结构可移植靠规范，装进客户端靠各家的市场与命令——第一个插件 = 最小目录 + Codex 市场 + 新会话验证。
+
+知识要点：
+
+- 一个最小插件目录由哪些文件组成？`mcp.json` 缺席会报错吗？
+- SKILL.md frontmatter 哪两个字段必填？`name` 与目录名不一致会怎样？
+- Codex 从哪两个位置读市场文件？一条插件条目官方建议写全哪些字段？
+- `local` 来源的 `source.path` 相对哪个目录解析？写错会怎样？
+- 安装后当前会话能立刻用吗？本地改完插件源码为什么可能"不生效"？
+- `/plugins` 与 `/mcp` 分别观察什么？`skills-ref` 与 `agent-plugins-conformance` 各自校验什么？
+
+## 参考资料
+
+- [Agent Plugins 插件作者指南：构建插件](https://agent-plugins.org/plugin-authors/build-an-agent-plugin.md)
+- [Agent Plugins v1.0.0 规范文本](https://agent-plugins.org/specification.md)
+- [Agent Skills 规范](https://agentskills.io/specification)
+- [mcp.json JSON Schema（1.0.0）](https://agent-plugins.org/schemas/1.0.0/mcp.schema.json)
+- [Codex 插件打包指南](https://developers.openai.com/plugins/build/plugins)
+- [Codex 插件使用文档](https://learn.chatgpt.com/docs/plugins.md)
+- [Codex MCP 文档](https://learn.chatgpt.com/docs/extend/mcp.md)
+- [agentplugins/agent-plugins-conformance](https://github.com/agentplugins/agent-plugins-conformance)
+- [agentplugins/agent-plugins-example](https://github.com/agentplugins/agent-plugins-example)

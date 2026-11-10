@@ -1,0 +1,9 @@
+{
+  "interface": {
+    "displayName": "发布说明助手",
+    "shortDescription": "整理仓库发布说明",
+    "category": "Productivity",
+    "logo": "./assets/logo.png"
+  },
+  "hooks": ["./hooks/hooks.json"]
+}

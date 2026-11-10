@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "fs-tools": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-everything"],
+      "env": {
+        "FS_ROOT": "${CLAUDE_PROJECT_DIR:-.}"
+      }
+    },
+    "api-server": {
+      "type": "http",
+      "url": "${API_BASE_URL:-https://api.example.com}/mcp",
+      "headers": {
+        "Authorization": "Bearer ${API_KEY}",
+        "X-Client": "claude-code"
+      }
+    }
+  }
+}

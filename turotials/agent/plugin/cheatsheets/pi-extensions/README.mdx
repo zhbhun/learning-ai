@@ -1,0 +1,380 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="pi-extensions" title="pi 客户端/pi Extensions" name="Docs" />
+
+# pi Extensions
+
+pi 刻意保持精简：官方 README 的原话是 "Pi ships with powerful defaults but skips features like sub-agents and plan mode"——不预置的能力由 extensions 补齐，它是 pi 的核心扩展机制。一个扩展就是一个 TypeScript 模块：默认导出一个工厂函数，拿到 `ExtensionAPI`（惯用名 `pi`），在其中注册工具与命令（`pi.registerTool` / `pi.registerCommand` 等）、订阅生命周期事件（`pi.on`）。扩展经 jiti 加载，无需构建；运行在 pi 进程内，拥有与操作系统相同的权限，可访问提示词、工具调用、文件、凭据与会话历史——官方的安全提示是"只从信任的来源加载"（"Only install from sources you trust"）。本课讲 pi 的扩展 API：加载位置、`pi.on` 事件、注册方法与 `ctx` 运行上下文。
+
+边界：目录结构与 project trust 的配置细节属 [6.1 pi 配置与 Skills](?path=/docs/pi-config-skills--docs)，这里只讲扩展视角（哪些位置会被加载、trust 何时生效）；运行时 `registerMcpServer` 与 packages 分发（`pi install`、npm/git 包）属 [6.3 pi MCP 与 Packages](?path=/docs/pi-mcp-packages--docs)，这里只给入口。
+
+```mermaid
+flowchart LR
+  A["加载<br/>~/.pi/agent/extensions/ 与 .pi/extensions/（trust）<br/>pi -e ./path.ts · settings 的 extensions 数组"] --> B["默认导出工厂<br/>export default (pi: ExtensionAPI)"]
+  B --> C["注册<br/>registerTool · registerCommand · registerProvider …"]
+  B --> D["订阅<br/>pi.on(event, handler)"]
+  C --> E["pi agent 循环与 TUI"]
+  D --> E
+  E -.->|"/reload：shutdown → 重载 → session_start"| A
+```
+
+常用事件（完整事件集见下方"pi.on 事件"一节的全景表）：
+
+| 事件 | 触发时机 | handler 能做什么 |
+| --- | --- | --- |
+| `session_start` | 会话开始（reason：`startup` / `reload` / `new` / `resume` / `fork`） | 初始化状态；reason 带 `previousSessionFile` 可恢复上下文 |
+| `session_shutdown` | 会话结束（reason：`quit` / `reload` / `new` / `resume` / `fork`） | 清理资源 |
+| `before_agent_start` | agent 运行前 | 注入 `message`、修改或替换 `systemPrompt` |
+| `agent_settled` | 最终空闲（唯一可靠的空闲信号） | 仅通知；`event.aborted` 表示被中止 |
+| `tool_call` | 模型每次要调用工具前 | 返回 `{ block: true, reason? }` 阻断，或原地改写 `event.input` |
+| `tool_result` | 工具结果返回时 | 返回部分补丁改写结果，链式传递 |
+| `input` | 扩展命令检查后、skill/template 展开前 | 拦截、改写或终止用户输入 |
+| `turn_end` | 每回合结束 | 追加会话条目并可请求一次续跑 |
+| `context` | 每次 LLM 调用前 | 过滤或改写出站消息（不含 system） |
+| `before_provider_request` | 请求发出前 | 检查或替换完整请求 payload |
+
+注册方法：
+
+| 方法 | 注册什么 | 要点 |
+| --- | --- | --- |
+| `pi.on(event, handler)` | 事件订阅 | 返回退订函数；按扩展加载顺序、注册顺序执行 |
+| `pi.registerTool(def)` | LLM 可调用的自定义工具 | `parameters` 用 TypeBox schema；`execute` 返回 `content` / `details` |
+| `pi.registerCommand(name, def)` | 斜杠命令 | 同名命令自动加 `:1` 数字后缀 |
+| `pi.registerShortcut(key, def)` | 键盘快捷键 | 键位如 `ctrl+shift+p` |
+| `pi.registerFlag(name, def)` | CLI 旗标 | 配 `pi.getFlag(name)` 读取 |
+| `pi.registerProvider(name, config)` | 自定义模型 provider | 支持 OAuth；立即生效，无需 `/reload` |
+| `pi.registerVirtualModel(model)` | 虚拟模型 | 配套 `pi.unregisterVirtualModel` |
+| `pi.registerMcpServer(name, config)` | 运行时 MCP 服务器 | 静态 `mcp.json` 与包分发见 6.3 |
+| `pi.registerToolRenderer` / `registerMessageRenderer` / `registerEntryRenderer` / `registerMarkdownTransformer` | 自定义渲染 | 工具、消息、条目渲染与 Markdown 改写 |
+
+## 快速上手
+
+最小闭环：把一个扩展文件交给 pi 加载，在会话里验证"注册的工具能被模型调用、事件拦截能阻断命令"。本课目录下的 `minimal-extension.ts` 同时包含这两件事：一个 `datetime` 自定义工具和一个拦截 `rm -rf` 的 `tool_call` 处理器。
+
+```bash
+# 临时加载，仅本次会话；或复制到 ~/.pi/agent/extensions/ 自动加载
+pi -e ./minimal-extension.ts
+```
+
+会话里两步验证：
+
+1. 问模型"现在几点"——模型调用扩展注册的 `datetime` 工具，工具结果出现在会话中；
+2. 让模型执行 `rm -rf /tmp/pi-extensions-demo`——`tool_call` 处理器弹出确认框，选择拒绝后该次调用被阻断，模型收到 reason 中的原因。
+
+把文件放进 `~/.pi/agent/extensions/` 后每次启动自动加载；修改扩展后运行 `/reload` 热重载（`pi -e` 临时加载的改动需重启 pi）。
+
+## 加载位置
+
+扩展从固定的位置自动发现，或显式指定路径加载：
+
+| 位置 | 范围 | 说明 |
+| --- | --- | --- |
+| `~/.pi/agent/extensions/*.ts` / `*.js` | 全局 | 用户级单文件 |
+| `~/.pi/agent/extensions/子目录/index.ts` | 全局 | 子目录只看一层深 |
+| 子目录 `package.json` 含 `pi.extensions` 字段 | 全局 | manifest 声明入口文件 |
+| `.pi/extensions/…` | 项目 | 同样布局；项目被 trust 后才加载 |
+| `pi -e ./path.ts` | 临时 | 只对本次会话生效，快速试验用 |
+| settings.json 的 `extensions` 数组 | 追加 | 本地路径与 `builtin:名`；`packages` 数组（`npm:` / `git:` 包）见 6.3 |
+
+trust 的扩展视角：项目本地扩展在 trust 解决**之后**才加载，因此不参与信任决策；全局与 CLI 扩展可通过 `project_trust` 事件参与——返回 `{ trusted }`（取值 `yes` / `no` / `undecided`，可带 `remember` 让 pi 记住选择）。哪些位置需要 trust、`defaultProjectTrust` 怎么配置，见 [6.1](?path=/docs/pi-config-skills--docs)。
+
+### 模块形式
+
+默认导出工厂函数，参数是 `ExtensionAPI`（惯用命名 `pi`）：
+
+```typescript
+export default function (pi: ExtensionAPI) {
+  // 注册与订阅都在这里完成
+}
+```
+
+- 工厂可同步可异步：async 工厂会被 await 完成后才继续启动，适合启动时拉取配置、动态发现模型；
+- 经 jiti 加载，TypeScript 直接写、无需编译步骤；
+- 三种组织形式：单文件、带 `index.ts` 的目录、带 `package.json` 的包（依赖跑一次 `npm install`，runtime 依赖必须写在 `dependencies`）；
+- 可导入：`@earendil-works/pi-coding-agent`（类型与工具函数）、`@earendil-works/pi-agent-core`、`typebox`、`@earendil-works/pi-ai`（含 `StringEnum`）、`@earendil-works/pi-tui`，以及 Node 内建模块与 npm 依赖。
+
+### /reload 热重载
+
+自动发现位置（全局与项目 extensions 目录）的扩展支持 `/reload`。流程：触发 `session_shutdown`（reason `reload`）→ 重载资源 → `session_start`（reason `reload`）→ `resources_discover`（reason `reload`）。
+
+两个边界：
+
+- 正在执行的 handler 仍在旧调用帧里跑完，之后的命令与事件用新版本——把 reload 当作 handler 的终点（`await ctx.reload(); return;`），不要假设旧内存状态继续有效；
+- 工具内部不能直接触发 reload（工具拿不到命令上下文）：文档模式是设置标志并以 `terminate: true` 结束工具，在 `agent_settled` 里用 `pi.sendUserMessage` 发送一条触发重载的命令（文档示例命令为 `/reload-runtime`，需扩展自行注册，`expandPromptTemplates: true`）。
+
+## pi.on 事件
+
+handler 通用规则：
+
+- `pi.on(event, handler)` 订阅事件，handler 收 `(event, ctx)`，可 async；调用返回一个退订函数；
+- 执行顺序：先按扩展加载顺序，再按各自注册顺序；
+- 返回值即行为：多数事件仅通知；门控类可返回 `cancel` / `block`；变换类返回替换对象或部分补丁，链式传递；`tool_call` 的 `event.input` 等支持原地修改；
+- 门控 handler 失败时应 fail closed（拒绝而不是放行）。
+
+完整事件集，按家族分组：
+
+**启动与资源**
+
+| 事件 | 触发时机 | handler 能力 |
+| --- | --- | --- |
+| `project_trust` | 信任决策前 | 返回 `{ trusted }`（`yes` / `no` / `undecided`，可带 `remember`）参与决策；只有全局/CLI 扩展参与 |
+| `resources_discover` | `session_start` 之后 | 返回额外 `skillPaths` / `promptPaths` / `themePaths` |
+| `mcp_servers_change` | MCP 服务器注册或注销后 | 通知 |
+
+**会话**
+
+| 事件 | 触发时机 | handler 能力 |
+| --- | --- | --- |
+| `session_start` | 会话开始 | 通知；reason：`startup` / `reload` / `new` / `resume` / `fork` |
+| `session_info_changed` | `/name` 或 `pi.setSessionName()` | 通知 |
+| `session_before_switch` | `/new` / `/resume` 前 | 可返回 `{ cancel: true }` |
+| `session_before_fork` | `/fork` / `/clone` 前 | 可取消 |
+| `session_before_compact` | 压缩前（reason：`manual` / `threshold` / `overflow`） | 可取消，或返回自定义 `{ compaction }`（summary 等） |
+| `session_compact` / `session_compact_failed` | 压缩完成 / 失败 | 通知 |
+| `session_before_tree` / `session_tree` | `/tree` 导航前后 | 可取消或自定义 summary |
+| `session_shutdown` | 会话结束 | 清理；reason：`quit` / `reload` / `new` / `resume` / `fork` |
+
+**Agent 循环**
+
+| 事件 | 触发时机 | handler 能力 |
+| --- | --- | --- |
+| `before_agent_start` | agent 运行前 | 返回注入 `message` 与/或替换 `systemPrompt`；`event.systemPromptOptions` 各集合可变，pi 只对变化部分做增量修改 |
+| `agent_start` / `agent_end` | 一次运行的起止 | 通知；`agent_end` 不是最终空闲信号 |
+| `agent_before_settle` | 最终可操作边界 | 可返回 `{ entries, continue: true }` 追加条目并请求一次续跑 |
+| `agent_settled` | 最终空闲 | 仅通知；`event.aborted` 表示被中止 |
+| `turn_start` / `turn_end` | 每回合起止 | `turn_end` 可返回条目与 `continue: true`（允许 `custom` / `custom_message` / `context_edit` / `compaction` 类型）；无条件续跑会死循环 |
+| `message_start` / `message_update` / `message_end` | 消息生命周期 | `message_end` 可返回同 role 的替换 message |
+| `ui_prompt_start` / `ui_prompt_end` | 阻塞式 UI 提示起止 | 通知 |
+
+**工具**
+
+| 事件 | 触发时机 | handler 能力 |
+| --- | --- | --- |
+| `tool_call` | 工具执行前 | 阻断（`{ block: true, reason?, terminate? }`）或原地改写 `event.input`；见下 |
+| `tool_result` | 工具结果返回时 | 链式补丁：`content` / `details` / `structuredContent` / `isError` / `usage` |
+| `tool_execution_start` / `tool_execution_update` / `tool_execution_end` | 工具执行生命周期 | 通知；并行模式下 update 交错、end 按完成顺序 |
+| `user_bash` | 用户输入 `!` / `!!` 命令 | 可返回自定义 `operations` 或直接 `result` |
+
+**模型请求链**（每个回合内按此顺序）
+
+| 事件 | 触发时机 | handler 能力 |
+| --- | --- | --- |
+| `context` | 每次 LLM 调用前 | 返回过滤后的 messages；不含 system（pi 会重放提示与工具声明） |
+| `context_with_system` | 完整 transcript（含 system） | 可整体改写；必须保留 index 0 的 system 消息 |
+| `before_provider_headers` | 请求头发出前 | 原地修改 `event.headers`（值设 `null` 即删除） |
+| `before_provider_request` | 请求发出前 | 检查或替换完整 payload |
+| `after_provider_response` | 收到响应后 | 读 HTTP 状态与响应头（如 429 的 `retry-after`） |
+| `provider_stream_event` | 原始流事件 | 只读；handler 太慢会阻塞流 |
+| `cache_warming_decision` | 缓存预热决策 | 返回 `{ action }`（`warm` / `stop`），最后返回的 handler 生效 |
+
+**输入与选择**
+
+| 事件 | 触发时机 | handler 能力 |
+| --- | --- | --- |
+| `input` | 扩展命令检查后、skill/template 展开前 | 返回 `{ action }`：`continue` / `transform` / `handled`；见下 |
+| `model_select` | `/model`、Ctrl+P 或 `pi.setModel()` | 通知；带 `model` / `previousModel` / `source`（`set` / `cycle`） |
+| `thinking_level_select` | 思考级别变更 | 仅通知 |
+
+### tool_call 与 tool_result：拦截与改写
+
+`tool_call` 在模型每次要调用工具前触发，是做审批、危险命令防护与参数改写的入口：
+
+```typescript
+pi.on("tool_call", async (event, ctx) => {
+  // isToolCallEventType("bash", event) 收窄出类型化的 event.input
+  if (isToolCallEventType("bash", event) && event.input.command.includes("rm -rf")) {
+    const ok = await ctx.ui.confirm("Dangerous!", "Allow rm -rf?");
+    if (!ok) return { block: true, reason: "Blocked by user" };
+  }
+});
+```
+
+- 返回 `{ block: true, reason? }` 阻断本次调用，`reason` 会交给模型；可加 `terminate: true` 结束整轮运行；
+- `event.input` 可原地修改：改动影响实际执行，后续 handler 能看到，且不会再经 schema 校验；
+- `tool_result` 在结果返回时触发，可返回部分补丁（`content` / `details` / `structuredContent` / `isError` / `usage`），链式传递；做较慢的异步工作时用 `ctx.signal` 支持中止。
+
+### input：输入拦截
+
+`input` 在扩展命令检查之后、skill 与 template 展开之前触发，拿到原始输入：`event.text` / `event.images` / `event.source`（`interactive` / `rpc` / `extension`）与 `streamingBehavior`（`steer` / `followUp`）。返回 `{ action }`：
+
+- `continue`：照常继续；
+- `transform`：替换文本，链式传给后续 handler；
+- `handled`：到此为止，输入不再进入会话。
+
+### 模型请求链
+
+每次 LLM 调用前后按固定顺序触发，可逐层改写出站内容：`context` → `context_with_system` → `before_provider_headers` → `before_provider_request` → `after_provider_response` → `provider_stream_event` / `message_start` / `message_update` / `message_end`。
+
+- `context` 不含 system 消息；要动 system 用 `context_with_system`，且必须保留 index 0 的 system 消息；
+- 请求头在 `before_provider_headers` 原地增删；完整 payload 可在 `before_provider_request` 替换；
+- `after_provider_response` 能读状态码与响应头（如 429 的 `retry-after`）；`provider_stream_event` 是只读原始流事件，handler 太慢会阻塞流；
+- `cache_warming_decision` 决定缓存预热（`warm` / `stop`），最后返回 action 的 handler 生效。
+
+## 注册 API
+
+注册类方法在任何时刻都能调用（不必在加载期），立即生效。开场参考表是完整清单，本节展开最常用的成员。
+
+### registerTool：自定义工具
+
+```typescript
+pi.registerTool({
+  name: "my_tool",
+  label: "My Tool",
+  description: "一句话说清工具做什么——模型据此决定何时调用。",
+  promptSnippet: "tools 区的一行补充描述（可选）",
+  promptGuidelines: ["Use my_tool when ...（rules 区条目，必须自带工具名）"],
+  parameters: Type.Object({
+    query: Type.String({ description: "检索词" }),
+    limit: Type.Optional(Type.Number({ description: "返回条数" })),
+  }),
+  async execute(toolCallId, params, signal, onUpdate, ctx) {
+    // 长任务用 onUpdate?.({ ... }) 上报流式进度
+    return { content: [{ type: "text", text: "结果" }], details: {} };
+  },
+  // renderCall / renderResult：自定义 TUI 渲染（可选）
+});
+```
+
+要点：
+
+- `parameters` 用 TypeBox 定义，pi 按 JSON Schema 校验并做宽松强转（数字字符串转数字、`"true"` 转 true、单值转单元素数组）；`Type.Refine()` 不会执行，约束要在 `execute` 里自查；`Type.BigInt()` / `Type.Undefined()` / `Type.Void()` 会拒绝一切参数；字符串枚举用 `@earendil-works/pi-ai` 的 `StringEnum`；建议导出 `Static<typeof parameters>` 类型，供 `isToolCallEventType` 按工具名收窄事件输入；
+- `execute(toolCallId, params, signal, onUpdate, ctx)` 返回 `{ content, details }`；`onUpdate` 上报流式进度，`signal` 响应中止；
+- 会写文件的工具用 `withFileMutationQueue()`（传解析后的绝对路径）串行化，避免并行读写竞争；
+- `defaultActive: false` 让工具默认不激活；`promptGuidelines` 条目必须自己点名工具名（如 "Use my_tool when..."）。
+
+### registerCommand、registerShortcut、registerFlag
+
+```typescript
+// 斜杠命令：/review，带参数补全
+pi.registerCommand("review", {
+  description: "审查当前改动",
+  getArgumentCompletions: (prefix) =>
+    ["--staged", "--all"].filter((a) => a.startsWith(prefix)),
+  async handler(args, ctx) {
+    // 命令专属 ctx 有 waitForIdle / newSession / fork 等，见下文
+  },
+});
+
+// 快捷键
+pi.registerShortcut("ctrl+shift+p", {
+  description: "打开面板",
+  handler: (ctx) => { /* ... */ },
+});
+
+// CLI 旗标：pi --plan 启动，pi.getFlag("plan") 读取
+pi.registerFlag("plan", { description: "规划模式", type: "boolean", default: false });
+```
+
+- 同名命令共存时 pi 自动加数字后缀（`/review:1`）；用 `pi.getCommands()` 列出全部可调用命令；
+- `registerFlag` 注册的旗标用 `pi.getFlag(name)` 读取。
+
+### registerProvider 与 registerVirtualModel
+
+`pi.registerProvider(name, config)` 注册自定义 provider，也可直接传完整 pi-ai `Provider` 对象。关键字段：`baseUrl`、`apiKey`（`$ENV_VAR` 读环境变量或 `!command` 取命令输出）、`api`（`anthropic-messages` / `openai-completions` / `openai-responses`）、`models`、`refreshModels`、`headers`、`authHeader`、`oauth`（`login` / `refreshToken` / `getApiKey`）、`streamSimple`。加载后调用立即生效，无需 `/reload`；`pi.unregisterProvider(name)` 注销，也可借此覆盖现有 provider 的 `baseUrl`。声明式写法（models.json）见 [6.1](?path=/docs/pi-config-skills--docs)。
+
+`pi.registerVirtualModel(model)` 注册虚拟模型，`pi.unregisterVirtualModel(provider, id)` 注销。
+
+### registerMcpServer 与自定义渲染
+
+- `pi.registerMcpServer(name, config)` 在运行时注册 MCP 服务器，`pi.unregisterMcpServer(name)` 注销，`pi.getMcpServers()` 查询；注册与注销后触发 `mcp_servers_change` 事件。静态 `mcp.json` 配置与包分发见 [6.3](?path=/docs/pi-mcp-packages--docs)；
+- 渲染类注册：`pi.registerToolRenderer(resolver)` 按工具名解析渲染器（`next()` 回退到内置实现）；`pi.registerMessageRenderer(customType, renderer)` 与 `pi.registerEntryRenderer(customType, renderer)` 渲染自定义消息与条目；`pi.registerMarkdownTransformer(transformer, { messageTypes? })` 在 Markdown 渲染前改写。
+
+其余 `pi.*` 方法回查：
+
+| 方法 | 用途 |
+| --- | --- |
+| `pi.sendMessage(message, { deliverAs, triggerTurn })` | 向 agent 循环注入消息；`deliverAs`：`steer` / `followUp` / `nextTurn` |
+| `pi.sendUserMessage(content, { deliverAs?, expandPromptTemplates? })` | 以用户身份发消息，可展开 prompt template |
+| `pi.appendEntry(customType, data?)` | 写入自定义会话条目（不进 LLM 上下文） |
+| `pi.setSessionName` / `pi.getSessionName` | 会话命名 |
+| `pi.setLabel(entryId, label)` | 给条目打标签 |
+| `pi.getCommands()` | 列出可调用命令 |
+| `pi.exec(command, args, { signal, timeout, cwd, maxBuffer })` | 运行子进程 |
+| `pi.getActiveTools()` / `pi.getAllTools()` / `pi.setActiveTools(names)` | 工具面管控 |
+| `pi.setModel(model)` / `pi.getThinkingLevel()` / `pi.setThinkingLevel(level)` | 模型与思考级别（`off`–`max`） |
+| `pi.events` | 扩展间共享事件总线 |
+| `pi.getSettings()` | 读当前设置 |
+
+## ctx 运行上下文
+
+handler 与工具 execute 的最后一个参数都是 `ctx`（扩展上下文），承载 UI、会话、模型与中止能力。`ctx.ui` 是与终端交互的入口：
+
+| 方法 | 用途 |
+| --- | --- |
+| `notify(msg, level)` | 通知，级别 `info` / `error` |
+| `setStatus(key, text)` | 状态栏片段 |
+| `setWidget(key, lines)` | 常驻小组件 |
+| `select(title, options)` | 单选对话框 |
+| `confirm(title, msg)` | 确认对话框 |
+| `input` / `editor` | 单行输入 / 外部编辑器 |
+| `custom()` | 自定义 TUI 组件 |
+
+`ctx.mode` 是 `tui` / `rpc` / `json` / `print`；`ctx.hasUI` 只在 `tui` 与 `rpc` 下为 true——print/JSON 模式没有终端界面，调用对话框方法前先用它守卫。
+
+`ctx` 的其余能力：
+
+| 能力 | 说明 |
+| --- | --- |
+| `ctx.cwd` | 当前目录；引用配置目录用 `CONFIG_DIR_NAME` 常量，不要硬编码 `.pi` |
+| `ctx.isProjectTrusted()` | 查询项目信任状态 |
+| `ctx.sessionManager` | 只读会话访问：`getEntries` / `getBranch` / `getTree` / `getLeafId` / `getLabel` / `getSessionFile` / `getSessionId` / `buildContextEntries` / `buildSessionProjection` 等 |
+| `ctx.model` / `ctx.thinkingLevel` / `ctx.modelRegistry` / `ctx.scopedModels` | 当前模型信息；`streamSimple()` / `complete()` 直接做模型调用，`classify()` / `generateImages()` 用分类与图像模型 |
+| `ctx.signal` | 当前中止信号；回合内通常有值、空闲时通常 undefined，传给 fetch 等可随中止取消 |
+| `ctx.isIdle()` / `ctx.abort()` / `ctx.hasPendingMessages()` | agent 状态查询与控制 |
+| `ctx.getContextUsage()` / `ctx.compact({ customInstructions, onComplete, onError })` / `ctx.getSystemPrompt()` | 上下文用量、主动压缩、读系统提示 |
+| `ctx.shutdown()` | 优雅退出 |
+
+在 `registerCommand` 的 handler 里，ctx 额外带一组会话操控能力：`waitForIdle()`、`newSession()`、`fork(entryId, { position, withSession })`、`navigateTree(targetId, { summarize, customInstructions, label })`、`switchSession(path, { withSession })`、`getSystemPromptOptions()`、`reload()`。会话替换的坑：`withSession` 回调里只用回调传入的新 `ctx`——捕获的旧 `pi`、旧 `ctx.sessionManager` 在替换后失效会抛错。
+
+## 最佳实践
+
+- **只装信任来源的扩展。** 扩展运行在 pi 进程内、拥有全系统权限，能读提示词、工具调用、文件、凭据与会话历史；项目扩展的闸门是 project trust，来源不明的项目先审再信（trust 配置见 [6.1](?path=/docs/pi-config-skills--docs)，密钥与越权风险见 [7.4](?path=/docs/security-permissions--docs)）。
+- **分层放置。** 个人默认放 `~/.pi/agent/extensions/`，团队共享放项目 `.pi/extensions/`（提交进版本库，成员 trust 一次），一次性试验用 `pi -e` 不落盘。
+- **把 reload 当 handler 终点。** `/reload` 后当前 handler 跑完即止，不假设旧内存状态有效；需要从工具触发重载时，按"设标志 + `terminate: true` + `agent_settled` 里 `sendUserMessage`"的文档模式做。
+- **参数校验别依赖 TypeBox 高级特性。** `Type.Refine()` 不执行、自定义 `Format` 不检查，约束在 `execute` 里自查；枚举用 `StringEnum`，导出 `Static` 类型供事件收窄。
+- **续跑要带条件。** `turn_end` / `agent_before_settle` 的 `continue: true` 只在确有后续工作时返回，无条件续跑会形成死循环；门控类 handler 失败时 fail closed。
+- **UI 方法先看 `ctx.hasUI`。** print/JSON 等无界面模式下 `confirm` / `select` 这类对话框不可用，调用前守卫。
+- **并发写文件用 `withFileMutationQueue()`。** 自定义工具会操作文件时传入解析后的绝对路径串行化，避免并行读写竞争。
+
+## 常见问题
+
+- 扩展放好了却没被加载
+  先查位置布局：自动发现只认 `extensions/` 下的 `*.ts` / `*.js`、一层深的子目录 `index.ts`，或含 `pi.extensions` 字段的 `package.json`；项目 `.pi/extensions/` 还要求项目已被 trust（`defaultProjectTrust` 为 `never` 时会静默跳过）；`pi -e` 指定的路径只对本次会话生效。
+- 改了扩展代码没生效
+  自动发现位置（全局与项目 extensions 目录）的改动在交互会话里运行 `/reload`；`pi -e` 临时加载的不走 `/reload`，重启 pi。
+- `Type.Refine()` 里的校验从不触发，`Type.BigInt()` 参数全部报错
+  pi 的参数校验只按 JSON Schema 执行：`Refine` 不会运行，`BigInt` / `Undefined` / `Void` 会拒绝一切参数。约束检查挪进 `execute`，参数类型改用 `Type.String` / `Type.Number` 等基础类型（数字字符串会被宽松强转，正好覆盖模型输出数字的场景）。
+- 命令列表里出现 `/review:1`
+  有另一个扩展注册了同名命令 `review`，pi 给后注册的加数字后缀共存。用 `pi.getCommands()` 确认冲突来源，改名或移除其一。
+
+## 总结回顾
+
+摘要：
+
+pi 刻意精简（官方 README："skips features like sub-agents and plan mode"），缺口由 extensions 补齐：一个 TypeScript 模块默认导出工厂函数拿到 `ExtensionAPI`（惯用名 `pi`），经 jiti 加载无需构建，可组织为单文件、`index.ts` 目录或带 `package.json` 的包。加载位置：全局 `~/.pi/agent/extensions/`（含一层深子目录与 manifest）、项目 `.pi/extensions/`（trust 后才加载）、`pi -e` 临时加载、settings 的 `extensions` / `packages` 数组；自动发现位置支持 `/reload` 热重载（shutdown → 重载 → session_start），handler 应把 reload 当终点。`pi.on` 按"扩展加载顺序、注册顺序"执行，返回值即行为：`tool_call` 可阻断（`block` / `reason` / `terminate`）或原地改写 `input`，`tool_result` 链式补丁，`input` 三态（`continue` / `transform` / `handled`），模型请求链从 `context` 到 `provider_stream_event` 逐层可改写；`agent_end` 不是空闲信号，`agent_settled` 才是。注册即刻生效：`registerTool`（TypeBox 参数、execute 五参、`onUpdate` 流式进度、`defaultActive`、`withFileMutationQueue`）、`registerCommand`（重名加 `:1`）、`registerShortcut`、`registerFlag`、`registerProvider`（OAuth、立即生效）、`registerVirtualModel`、`registerMcpServer`（见 6.3）与渲染器族；`pi.*` 另有 `sendMessage` / `appendEntry` / `exec` / 工具面管控 / `pi.events` 总线等。`ctx` 承载 `ctx.ui`（notify / confirm / select / input / editor / custom / setStatus / setWidget，print/JSON 模式先看 `ctx.hasUI`）、只读 `sessionManager`、模型调用、`ctx.signal` / `abort` / `compact`，命令专属 ctx 另有 `fork` / `newSession` / `reload` 等会话操控。扩展拥有 pi 进程的全系统权限，只装信任的来源。
+
+一句话：
+
+> 扩展是 pi 补齐能力的核心机制——默认导出的工厂函数拿到 `pi`，注册决定 pi 能做什么，事件订阅决定 pi 怎么做；进程内全系统权限，只装信任的来源。
+
+知识要点：
+
+- pi 为什么把能力放在 extensions？官方定位与 README 原句是什么？
+- 扩展从哪些位置加载？各需要什么条件（trust、`pi -e`、settings 数组）？
+- 扩展模块是什么形式？jiti 加载意味着什么？有哪三种组织形式？
+- `/reload` 的流程与边界？为什么 handler 要把 reload 当终点？工具内怎么间接触发重载？
+- `pi.on` 的通用规则是什么（handler 签名、执行顺序、返回值即行为、fail closed）？
+- `tool_call` 怎么阻断与改写？`tool_result` 能补丁哪些字段？`input` 的三种 action 是什么？
+- 模型请求链的顺序是什么？`context` 与 `context_with_system` 各自的边界？
+- `registerTool` 的关键字段与 TypeBox 的坑（`Refine` 不执行、`BigInt` 拒绝一切、宽松强转）？
+- `registerCommand` 重名时怎么表现？`registerShortcut` / `registerFlag` 怎么用？
+- `registerProvider` 的关键字段与生效时机？
+- `ctx.ui` 提供什么？什么时候要用 `ctx.hasUI` 守卫？
+- `ctx` 还有哪些常用能力（`sessionManager`、`compact`、`signal`、`abort`）？命令专属 ctx 多了什么？
+
+## 参考资料
+
+- [Extensions — pi 官方文档](https://pi.dev/docs/latest/extensions)
+- [Extensions — pi coding-agent 文档（仓库原文）](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)
+- [pi coding-agent README — 仓库](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/README.md)
+- [Configuration — pi coding-agent 文档（仓库原文）](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/configuration.md)

@@ -1,0 +1,307 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="pi-config-skills" title="pi 客户端/pi 配置与 Skills" name="Docs" />
+
+# pi 配置与 Skills
+
+pi 是 Earendil Inc. 出品的终端编码 agent，自我定位是"a minimal agent harness"——内置刻意精简，sub-agents、plan mode 这类在别的客户端里开箱即用的能力不预置，改由 extensions、skills、prompts、themes 等资源位补齐。因此 pi 的"配置"就是两件事：一套两层目录模型（用户级 `~/.pi/agent/` 与项目级 `.pi/`，设置逐值覆盖、资源并集合并），加上往资源位里放东西。本课先建立 pi 的身份与目录模型，再讲 `settings.json`、自定义模型与凭据，最后讲 skills 的发现与加载——它是这套模型里最先用上的资源位。定位先说清：pi 未原生采用 agent-plugins.org 的 `plugin.json`，生态经 packages 对接（见 [6.3](?path=/docs/pi-mcp-packages--docs) 与 [7.1](?path=/docs/multi-client-portability--docs)）。
+
+边界：TypeScript 扩展（`pi.on`、`registerTool` 等）属 [6.2 pi Extensions](?path=/docs/pi-extensions--docs)，`mcp.json` 的服务器配置与 `pi install` 包分发属 [6.3 pi MCP 与 Packages](?path=/docs/pi-mcp-packages--docs)，SKILL.md 的编写规范（frontmatter 全解、scripts/references/assets 约定）见 [2.1 编写 Skills](?path=/docs/writing-skills--docs)，本课只讲 pi 侧的发现与加载。
+
+```mermaid
+flowchart TD
+  U["用户级 ~/.pi/agent/<br/>settings.json · SYSTEM.md · skills/ 等<br/>PI_CODING_AGENT_DIR 可改"] --> M["合并"]
+  P["项目级 .pi/<br/>settings.json · SYSTEM.md · skills/ 等<br/>需 project trust"] --> M
+  M --> E["生效配置与资源<br/>设置：项目逐值覆盖用户<br/>资源列表：并集合并"]
+```
+
+目录职责与覆盖关系（MCP 服务器、packages 的内容细节见 [6.3](?path=/docs/pi-mcp-packages--docs)，extensions 见 [6.2](?path=/docs/pi-extensions--docs)）：
+
+| 路径 | 作用 | 覆盖关系 |
+| --- | --- | --- |
+| `~/.pi/agent/settings.json` | 用户级设置：偏好、默认值、资源路径、包声明 | 被项目 `.pi/settings.json` 逐值覆盖 |
+| `~/.pi/agent/keybindings.json` | 终端 UI 与应用快捷键 | — |
+| `~/.pi/agent/mcp.json` | 全项目可用的 MCP 服务器 | 项目 `.pi/mcp.json` 并存（配置细节见 6.3） |
+| `~/.pi/agent/models.json` | 自定义 provider、模型与模型覆盖 | 仅用户级；见"自定义模型" |
+| `~/.pi/agent/auth.json` | 已保存的 API key 与 OAuth 凭据 | `/login` 写入；见"凭据" |
+| `~/.pi/agent/AGENTS.override.md`、`AGENTS.md`（`AGENTS.MD`）、`CLAUDE.md`（`CLAUDE.MD`） | 跨工作目录的用户指令 | 与工作目录、父目录的 context files 合并；`AGENTS.override.md` 只在同目录替换 `AGENTS.md`/`CLAUDE.md` |
+| `~/.pi/agent/SYSTEM.md` | 整体替换默认系统提示 | 项目 `.pi/SYSTEM.md` 覆盖，不合并 |
+| `~/.pi/agent/APPEND_SYSTEM.md` | 向系统提示追加指令 | 项目 `.pi/APPEND_SYSTEM.md` 覆盖，不合并 |
+| `~/.pi/agent/extensions/`、`skills/`、`prompts/`、`themes/` | 用户扩展、技能、斜杠命令模板、主题 | 与项目 `.pi/` 同名目录并集合并 |
+| `~/.pi/agent/sessions/`（`sessionDir` 默认） | 会话存储 | `sessionDir` 可改；trust 之前即读取 |
+
+项目级 `.pi/` 与上表同构：`.pi/settings.json`、`.pi/mcp.json`、`.pi/SYSTEM.md`、`.pi/APPEND_SYSTEM.md` 与 `.pi/extensions/`、`.pi/skills/`、`.pi/prompts/`、`.pi/themes/`，全部需要 project trust。
+
+skills 发现路径（含 `SKILL.md` 的目录递归发现）：
+
+| 来源 | 路径 | 说明 |
+| --- | --- | --- |
+| 用户级 | `~/.pi/agent/skills/` | 个人技能，无需 trust |
+| 项目级 | `.pi/skills/` | 需 project trust |
+| Agent Skills 标准位 | `~/.agents/skills/` | agentskills.io 标准位置，跨客户端兼容 |
+| Agent Skills 标准位 | `.agents/skills/` | 从工作目录沿祖先向上发现，到仓库根为止 |
+
+## 快速上手
+
+最小闭环：装好 pi，放一份设置与一个技能，启动后在会话里确认两者被识别。
+
+```bash
+# 需要 Node.js 22.19+
+npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+
+# 放置最小设置（已有配置时对照合并，不要整份覆盖）
+mkdir -p ~/.pi/agent
+cp settings.example.json ~/.pi/agent/settings.json
+
+# 放置示例技能到 Agent Skills 标准位
+mkdir -p ~/.agents/skills
+cp -r skills/commit-helper ~/.agents/skills/
+```
+
+启动 `pi`，输入 `/skill:`：`commit-helper` 出现在补全里，说明技能已被发现（`enableSkillCommands` 默认 `true`）。要让模型真正执行它，先配好凭据（`/login` 或 `ANTHROPIC_API_KEY` 等环境变量，见"凭据"一节），再输入 `/skill:commit-helper` 强制加载。
+
+两个范例文件都在本课目录：`settings.example.json`（最小设置）与 `skills/commit-helper/SKILL.md`（最小技能）。
+
+## pi 的身份与设计取舍
+
+回查身份与安装信息：
+
+| 项 | 值 |
+| --- | --- |
+| 出品方 | Earendil Inc.（pi.dev 页头页脚署名；GitHub org 与 npm scope 均为 `earendil-works`） |
+| 发起人 | Mario Zechner（pi.dev 首页链接其博客发布文；npm 维护者与 X 账号均为 `badlogic`，libGDX 作者） |
+| 许可证 / 语言 | MIT / TypeScript |
+| npm 包 | `@earendil-works/pi-coding-agent`，要求 Node.js 22.19+ |
+| 仓库 | `github.com/earendil-works/pi`（旧名 `badlogic/pi-mono` 的迁移未获官方跳转声明确认，引用以现行地址为准） |
+| 文档 | `pi.dev/docs/latest`；仓库 `packages/coding-agent/docs/` 下有同名 md 镜像 |
+
+设计取舍是理解 pi 配置的钥匙。官方 README 原文："Pi ships with powerful defaults but skips features like sub-agents and plan mode"；pi.dev 的口号是"Pi is a minimal agent harness. Adapt Pi to your workflows, not the other way around."。权限同样走极简路线：不设内置权限弹窗，启用的工具直接以 pi 进程的操作系统权限执行——项目资源的闸门是 project trust（见下节）。缺什么用什么补：extensions 写 TypeScript 代码改行为，skills 提供模型按需阅读的说明书，prompts 是斜杠命令模板，themes 换外观；四者都能打成 packages 经 npm 或 git 分发。
+
+四种运行模式：
+
+| 模式 | 用途 |
+| --- | --- |
+| 交互 TUI | 日常终端会话 |
+| print / JSON | 脚本自动化：单轮输出或 JSON 事件流 |
+| RPC | 由外部程序控制运行中的 pi |
+| TypeScript SDK | 在自己的应用里嵌入同一套 agent 循环 |
+
+因为内置少，pi 的配置面很窄：一份 `settings.json` 管偏好与默认值，五个资源数组管"往里放什么"。理解了目录模型，其余都是填内容。
+
+## 配置目录与覆盖关系
+
+两层目录共享一套合并规则：**设置逐值覆盖（项目 > 用户），资源列表并集合并**。交互会话里用 `/settings` 改常用偏好；手动改过 `settings.json`、keybindings、指令文件或任何资源后，运行 `/reload` 让 pi 重新加载。
+
+### 用户级 agent 目录
+
+`~/.pi/agent/` 是你的"用户 profile"：跨项目生效的个人默认。文件清单见开场参考表，两个动态行为值得记住：
+
+- 整个目录可用环境变量 `PI_CODING_AGENT_DIR` 重定位——想为不同身份维护两套互不干扰的 settings 与凭据时，各指一个目录即可。
+- 会话默认存在 agent 目录下（`sessionDir`），可用设置改到别处。
+
+### 项目级 .pi 与 project trust
+
+项目 `.pi/` 里的 settings、MCP、系统提示与资源目录都要在授予 project trust 后才加载；唯一的例外是 `sessionDir`——pi 要在 trust 之前读它来定位会话。信任判定默认 `"ask"`（首次进入项目时询问），可用 `defaultProjectTrust` 设为 `"always"` / `"never"`（该键只在用户级 settings 生效）。
+
+两个判断：
+
+- 设为 `"never"` 的机器上项目资源会静默跳过——"配置文件明明在却不生效"先查这里。
+- 项目 skills 与 extensions 在 trust 后会进入会话（skills 可指示模型执行脚本），来源不明的项目先审再信。
+
+context files（`AGENTS.md` 等指令文件）是另一条线：从 agent 目录、工作目录与父目录加载，作用于该目录及以下，**不需要 project trust**。
+
+### 指令文件与系统提示
+
+三类指令文件职责不同：
+
+- **AGENTS.md 变体**（用户级）：`AGENTS.override.md`、`AGENTS.md`（`AGENTS.MD`）、`CLAUDE.md`（`CLAUDE.MD`）。`AGENTS.override.md` 只在**同一目录**内替换 `AGENTS.md`/`CLAUDE.md`，不影响其他目录的 context files。
+- **SYSTEM.md**：整体替换 pi 默认系统提示。
+- **APPEND_SYSTEM.md**：在系统提示后追加指令。
+
+SYSTEM.md 与 APPEND_SYSTEM.md 的覆盖是"整份顶掉"而非合并：项目文件存在时，用户级同名文件不生效。想要"全局基调 + 项目增补"，全局放 SYSTEM.md 或 APPEND_SYSTEM.md，项目只写 `.pi/APPEND_SYSTEM.md`；两边都放 SYSTEM.md 时，项目那份会整份替换全局基调。
+
+## settings.json
+
+顶部加一行 `$schema`，编辑器即可按官方 schema 校验与补全；本课目录下的 `settings.example.json` 是可复制的最小起点：
+
+```json
+{
+  "$schema": "https://pi.dev/schemas/settings.schema.json",
+  "defaultProvider": "anthropic",
+  "defaultModel": "claude-sonnet-5",
+  "defaultThinkingLevel": "medium",
+  "theme": "system"
+}
+```
+
+模型 ID 以 `/model` 选择器里的实际列表为准（`claude-sonnet-5` 见于官方 models.json 示例）。合并规则回顾：项目 `.pi/settings.json` 对用户级逐值覆盖，资源类数组并集合并。
+
+### 模型与思考
+
+- `defaultProvider` / `defaultModel`：默认 provider ID 与模型；不设时 pi 自动选择。
+- `defaultThinkingLevel`：思考级别，`off`–`max`，默认 `"medium"`。
+- `modelThinkingLevels`：按模型指定思考级别；`thinkingBudgets` 调整各档预算。
+- `enabledModels`：收窄模型列表；`cacheWarming`（默认 `"idle"`，仅用户级生效）控制缓存预热。
+
+### 常用键回查
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `$schema` | — | 填 `https://pi.dev/schemas/settings.schema.json` 获得校验与补全 |
+| `defaultProvider` / `defaultModel` | 自动 | 默认 provider 与模型 |
+| `defaultThinkingLevel` | `"medium"` | 思考级别，`off`–`max` |
+| `theme` | `"system"` | 主题 |
+| `defaultTools` | `read, bash, edit, write` | 内置工具面；平铺名整体替换，`+名`/`-名` 增删，空数组禁用全部内置 |
+| `codemode.mode` | `"on"` | `"on"` / `"only"`；`codemode.inlineBudget` 默认 3000 |
+| `compaction.enabled` | `true` | 上下文压缩；`reserveTokens` 默认 16384、`keepRecentTokens` 默认 20000、`modelOverrides` 按模型覆盖 |
+| `steeringMode` / `followUpMode` | `"one-at-a-time"` | `"all"` / `"one-at-a-time"`，消息注入时机 |
+| `defaultProjectTrust` | `"ask"` | `"always"` / `"never"`；仅用户级生效 |
+| `enableSkillCommands` | `true` | 技能命令是否进入交互发现 |
+| `sessionDir` | agent 会话目录 | 会话存储位置；trust 之前读取 |
+| `cacheWarming` | `"idle"` | `"off"` / `"streaming"` / `"idle"`；仅用户级 |
+| `httpProxy` | — | 仅用户级生效 |
+| `retry.*` | `enabled: true`、`maxRetries: 3` | 重试；`baseDelayMs` 默认 2000 |
+| `externalEditor` / `shellPath` / `npmCommand` | 环境默认 / `npm` | 外部编辑器、shell 与 npm 命令 |
+| `packages` / `extensions` / `skills` / `prompts` / `themes` | `[]` | 资源路径数组，见下节 |
+| `terminal.*` / `images.*` / `markdown.*` | — | 终端显示细节（如 `terminal.showImages` 默认 `true`） |
+
+### 资源路径数组
+
+`packages`、`extensions`、`skills`、`prompts`、`themes` 五个数组声明额外资源：`packages` 放包声明（npm/git，见 6.3），其余四个放资源路径。数组元素支持三种语法：
+
+- 普通路径：加入资源；
+- `!pattern`：按模式排除；
+- `+path` / `-path`：精确加入 / 移出（跨层合并时对继承列表做增删）。
+
+pi 还带内置资源，键名 `builtin:<名>`：`builtin:mcp`、`builtin:llama.cpp`、`builtin:codemode`、`builtin:tool_search`，写 `-builtin:codemode` 这类条目即可关闭。
+
+## 自定义模型与凭据
+
+### models.json：自定义 provider 与模型
+
+`~/.pi/agent/models.json`（仅用户级）定义兼容端点、新模型与对内置模型的覆盖：
+
+```json
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "my-proxy": {
+      "name": "My Proxy",
+      "baseUrl": "https://proxy.example.com/v1",
+      "api": "openai-completions",
+      "apiKey": "$MY_PROXY_KEY",
+      "models": [
+        {
+          "id": "my-model",
+          "name": "My Model",
+          "reasoning": true,
+          "contextWindow": 200000,
+          "maxTokens": 32000,
+          "cost": { "input": 1, "output": 2, "cacheRead": 0.1, "cacheWrite": 1.25 }
+        }
+      ]
+    }
+  },
+  "modelOverrides": {
+    "claude-sonnet-5": { "contextWindow": 100000 }
+  }
+}
+```
+
+- `providers.<id>`：新 ID 创建 provider，需要 `baseUrl` 与 `api`（`openai-completions` / `openai-responses` / `anthropic-messages` / `google-generative-ai` 等，可放 provider 或 model 级）；用内置 ID（如 `anthropic`、`openai`）则修改现有 provider，`baseUrl` 也作用于其内置模型。
+- `apiKey` 三种来源：字面值、`"$ENV"` 读环境变量、`"!command"` 取命令输出。默认不发送 Authorization 头，`authHeader: true` 时以 `Authorization: Bearer` 携带。
+- model 条目：`id` 必填；`id` 撞上内置模型则**整条替换**；`cost` 四项（`input`/`output`/`cacheRead`/`cacheWrite`，USD 每百万 token）必填；`contextWindow` 默认 128000、`maxTokens` 默认 16384、`reasoning` 默认 `false`。
+- `modelOverrides`：按模型 ID 覆盖内置或扩展模型；对象字段逐字段合并，标量替换；未知 ID 忽略。
+
+### auth.json 与凭据来源
+
+凭据的默认去处是 `/login`：选择 provider 后 OAuth 或 API key 凭据写入 `~/.pi/agent/auth.json`，`/logout` 移除。auth.json 里的 key 同样支持 `"!"` 前缀命令（如 `"key": "!security find-generic-password -ws 'anthropic'"`，输出在进程生命周期内缓存），并可带 `env` 对象覆盖进程环境变量。不起会话直接用环境变量也可以（`ANTHROPIC_API_KEY` 等）；Amazon Bedrock 与 Google Vertex 还能用云端 ambient 凭据。密钥红线（headers 注入、越权风险）见 [7.4 安全与权限](?path=/docs/security-permissions--docs)。
+
+## Skills：发现与加载
+
+pi 实现 agentskills.io 的 Agent Skills 规范；SKILL.md 本身的写法见 [2.1 编写 Skills](?path=/docs/writing-skills--docs)，本课聚焦 pi 侧：从哪里发现、加载多少、怎么强制。
+
+发现路径见开场参考表：四个来源，含 `SKILL.md` 的目录递归发现；项目 `.agents/skills/` 从工作目录沿祖先向上、到仓库根为止；`skills` 设置数组可再追加目录。编辑技能后运行 `/reload`。
+
+加载是两阶段渐进式披露：
+
+1. **启动扫描**：pi 扫描全部技能位，把每个技能的 `name`、`description`、`path` 注入系统提示——完整指令不进上下文；
+2. **按需读取**：任务匹配时，模型自己读 `SKILL.md` 并按指令执行——详细内容用到才进上下文。
+
+pi 认识的 frontmatter 字段：
+
+| 字段 | 作用 |
+| --- | --- |
+| `name` | 命令名与显示名；小写字母、数字、连字符，最长 64 字符，不允许首尾或连续连字符 |
+| `description` | 路由描述，展示给模型，决定模型何时选用；最长 1024 字符 |
+| `license` | 许可证名或随附许可文件 |
+| `compatibility` | 环境要求 |
+| `metadata` | 额外键值元数据 |
+| `allowed-tools` | 实验性：预批准工具列表 |
+| `disable-model-invocation` | 设 `true` 时对模型隐藏，只能显式命令触发 |
+
+`name` 不必与父目录同名，但一致更可移植。
+
+强制与触发：
+
+- `/skill:name` 强制加载技能（模型偶尔该用而没用时的兜底），其后参数追加为用户请求，如 `/skill:pdf-tools extract report.pdf`；
+- `disable-model-invocation: true` 的技能只能走显式命令；
+- `enableSkillCommands`（默认 `true`）控制技能命令是否出现在交互式发现里；关掉也不影响手动输入的 `/skill:name`。
+
+容错与冲突：畸形 SKILL.md 或缺 `description` 的技能不加载；多数无效字段只警告不阻断启动；同名技能保留**先发现**的一个并给出警告（各来源的完整优先顺序文档未列全，以 `/reload` 后的警告为准）。
+
+本课目录下的 `skills/commit-helper/SKILL.md` 是一个最小可复制技能：`name`/`description`/`license` 三个字段加指令正文，拷到 `~/.agents/skills/commit-helper/` 即被 pi（以及其它兼容该标准位的客户端）发现。
+
+## 最佳实践
+
+- **分层放置想清楚再写。** 个人默认进 `~/.pi/agent/`，团队共享进项目 `.pi/`（提交进版本库，成员 trust 一次），多身份隔离用 `PI_CODING_AGENT_DIR` 指不同 agent 目录；机器级或临时实验不落项目。
+- **密钥只进 auth.json、`"$ENV"` 或 `"!command"`。** `settings.json` 与 `models.json` 会被提交或共享，字面 key 写进正文即泄漏。
+- **跨端复用的技能放 `~/.agents/skills/`。** 这是 Agent Skills 标准位，pi 之外的兼容客户端也能读；pi 专属技能再放 `~/.pi/agent/skills/`（路径映射细节见 [7.1](?path=/docs/multi-client-portability--docs)）。
+- **自定义系统提示优先 APPEND_SYSTEM.md。** SYSTEM.md 整份替换默认提示，只留给确要重写的场景；全局与项目混用时记住"项目整份顶掉用户"。
+- **配置先过 schema。** `$schema` 一行换来编辑器校验，字段名与默认值不用背。
+
+## 常见问题
+
+- 改了 `settings.json` 或技能文件却没生效
+  交互会话里运行 `/reload`。pi 只在启动与 `/reload` 时读取设置、指令文件并扫描资源目录，会话中途的手动编辑不会自动生效。
+- 项目里的 `.pi/` 完全没被加载
+  先确认已授予 project trust：首次进入项目会询问（`defaultProjectTrust` 默认 `"ask"`）；设成 `"never"` 会静默跳过项目资源。唯一例外是 `sessionDir`，它在 trust 之前读取。
+- 想追加指令却写了 `SYSTEM.md`，结果默认能力"变笨"
+  `SYSTEM.md` 是整体替换默认系统提示，不是追加；追加用 `APPEND_SYSTEM.md`。另外两文件都是项目整份覆盖用户级、不合并——全局 `SYSTEM.md` 的基调会被项目里的同名文件整份顶掉。
+- 技能没被模型自动选用
+  先查 `description`：缺失或畸形直接不加载；"Helps with PDFs" 这类不含"何时用"的描述缺少路由信息。再查是否设了 `disable-model-invocation: true`（只能显式触发）。确认技能已就位时用 `/skill:name` 强制加载。
+- 同名技能只有一个生效
+  pi 保留先发现的一个并给出警告；清理重复来源——用户级与项目级、`.pi/skills/` 与 `.agents/skills/` 可能各放了一份同名技能，改名或删除其一。
+
+## 总结回顾
+
+摘要：
+
+pi 是 Earendil Inc.（发起人 Mario Zechner，即 badlogic、libGDX 作者）的极简终端编码 agent：MIT、TypeScript、npm 包 `@earendil-works/pi-coding-agent`，四种运行模式（交互 TUI、print/JSON、RPC、TypeScript SDK）；内置刻意精简（不预置 sub-agents、plan mode 等），工具直接以进程操作系统权限执行，靠 extensions/skills/prompts/themes 资源位与 packages 补齐。配置分两层：用户级 `~/.pi/agent/`（`PI_CODING_AGENT_DIR` 可改）放 settings.json、keybindings.json、mcp.json、models.json、auth.json、指令文件与资源目录，项目级 `.pi/` 同构且需 project trust（`sessionDir` 例外）；设置逐值覆盖（项目 > 用户）、资源列表并集，`SYSTEM.md`/`APPEND_SYSTEM.md` 项目整份覆盖不合并，AGENTS.md 类 context files 不需要 trust 且 `AGENTS.override.md` 只做同目录替换。`settings.json` 以 `$schema` 校验，核心键覆盖模型默认（`defaultProvider`/`defaultModel`/`defaultThinkingLevel` 默认 `"medium"`）、工具面（`defaultTools` 默认 `read, bash, edit, write`）、压缩（`compaction.*`）与五个资源数组（`!` 排除、`+`/`-` 增删、`-builtin:<名>` 关内置）；`models.json` 自定义 provider（`api` 四类、`apiKey` 字面/`$ENV`/`!command` 三态）与模型（`id` 撞内置则整条替换、`cost` 四项必填），`modelOverrides` 逐字段合并。Skills 按 agentskills.io 规范从 `~/.pi/agent/skills/`、`.pi/skills/` 与标准位 `~/.agents/skills/`、`.agents/skills/` 递归发现；渐进式披露——启动只注入 name、description、path，模型按需读 `SKILL.md`；`/skill:name` 强制加载，`disable-model-invocation` 限制为显式触发，缺 description 或畸形不加载，同名先到先得并警告，改完 `/reload`。
+
+一句话：
+
+> pi 的配置模型是"两层目录、逐值覆盖、资源并集"——设置项目压用户、资源两边合并；skills 是最先用上的资源位，启动只进 name 和 description，正文等模型来读。
+
+知识要点：
+
+- pi 的身份（出品方、发起人、许可证、npm 包、仓库）与四种运行模式是什么？
+- `~/.pi/agent/` 与项目 `.pi/` 各放什么？设置与资源分别按什么规则合并？
+- project trust 管什么、不管什么？哪个配置键是例外？
+- `SYSTEM.md` 与 `APPEND_SYSTEM.md` 的区别？项目与用户级同时存在时谁生效？
+- `settings.json` 的核心键与默认值？资源数组的 `!`、`+`、`-` 语法与内置资源怎么关？
+- `models.json` 怎么加自定义 provider？`apiKey` 有哪三种来源？`modelOverrides` 怎么合并？
+- skills 的四个发现路径是什么？渐进式披露的两阶段分别注入什么？
+- `/skill:name`、`disable-model-invocation`、`enableSkillCommands` 各管什么？同名技能冲突怎么处理？
+
+## 参考资料
+
+- [Configuration — pi 官方文档](https://pi.dev/docs/latest/configuration)
+- [Skills — pi 官方文档](https://pi.dev/docs/latest/skills)
+- [Settings — pi coding-agent 文档（仓库原文）](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md)
+- [Models configuration — pi coding-agent 文档（仓库原文）](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models-configuration.md)
+- [Providers — pi coding-agent 文档（仓库原文）](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/providers.md)
+- [How pi works — pi coding-agent 文档（仓库原文）](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/how-pi-works.md)
+- [pi coding-agent README — 仓库](https://github.com/earendil-works/pi/tree/main/packages/coding-agent)
+- [@earendil-works/pi-coding-agent — npm](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)
+- [Agent Skills 规范 — agentskills.io](https://agentskills.io/specification)

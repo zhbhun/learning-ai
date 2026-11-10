@@ -1,0 +1,31 @@
+{
+  "name": "release-notes",
+  "displayName": "发布说明助手",
+  "version": "0.1.0",
+  "description": "按提交记录整理仓库发布说明",
+  "author": {
+    "name": "Team Example",
+    "email": "team@example.com",
+    "url": "https://example.com"
+  },
+  "homepage": "https://example.com/plugins/release-notes",
+  "repository": "https://github.com/example/release-notes",
+  "license": "MIT",
+  "keywords": ["release-notes", "changelog"],
+  "defaultEnabled": true,
+  "dependencies": ["commit-format@team-plugins"],
+  "userConfig": {
+    "tagPrefix": {
+      "type": "string",
+      "title": "标签前缀",
+      "description": "发布标签的前缀，如 v",
+      "default": "v"
+    },
+    "gitToken": {
+      "type": "string",
+      "title": "访问令牌",
+      "description": "读取私有仓库提交记录的令牌",
+      "sensitive": true
+    }
+  }
+}

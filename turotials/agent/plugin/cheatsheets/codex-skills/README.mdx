@@ -1,0 +1,190 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="codex-skills" title="Codex 客户端/Codex Skills" name="Docs" />
+
+# Codex Skills
+
+Codex 把散落在多个目录里的技能汇总成一个可用集合：发现靠目录约定（`.agents/skills`），触发靠 SKILL.md 的 description 与 `$` 显式提及，启停与预算靠 `config.toml`。本课只讲 Codex 侧的发现路径、调用方式、上下文预算与启停控制；SKILL.md 本身的编写规范见 [2.1 编写 Skills](?path=/docs/writing-skills--docs)，插件打包与市场见 [3.2 Codex 插件与市场](?path=/docs/codex-plugins--docs)，MCP 配置与审批细节见 [3.3 Codex 配置与 MCP](?path=/docs/codex-config-mcp--docs)。
+
+```mermaid
+flowchart LR
+  D["技能发现<br/>CWD → 仓库根 · HOME · /etc · 系统内置"] --> F["启停过滤<br/>config.toml 的 skills 配置"]
+  F --> L["初始技能列表<br/>name + description + path"]
+  L --> I["技能调用<br/>$name 显式 · description 隐式"]
+  I --> M["选中后加载完整 SKILL.md"]
+```
+
+发现路径一览（扫描规则与启停过滤在后续小节展开）：
+
+| 作用域 | 路径 | 说明 |
+| --- | --- | --- |
+| 项目 / 仓库 | `$CWD/.agents/skills` | 当前工作目录下的技能 |
+| 项目 / 仓库 | `$CWD/../.agents/skills` | 上一级目录，适合 monorepo 子目录 |
+| 项目 / 仓库 | `$REPO_ROOT/.agents/skills` | 仓库根，全仓共享 |
+| 用户 | `$HOME/.agents/skills` | 个人技能，跨仓库可用 |
+| 管理员 | `/etc/codex/skills` | 机器或容器级默认 |
+| 系统内置 | 随 Codex 分发 | 含 skill-creator、skill-installer，默认启用 |
+
+官方文档按上表列举典型层级；实际扫描覆盖从 `$CWD` 逐级向上到仓库根之间每一层的 `.agents/skills`，不只是表中的三行。
+
+## 快速上手
+
+在项目根放一个最小技能，用三步验证发现与调用的闭环：
+
+1. 创建技能目录与入口文件：
+
+```bash
+mkdir -p .agents/skills/release-notes
+```
+
+SKILL.md 写入（frontmatter 必须含 `name` 与 `description`）：
+
+```markdown
+---
+name: release-notes
+description: 根据上次发布以来的 git 提交整理发布说明（changelog）。当用户要求起草发布说明、release notes 或版本摘要时使用；不用于改写单条提交信息。
+---
+
+# 发布说明整理
+
+1. 用 `git describe --tags --abbrev=0` 找到上一个发布点。
+2. 运行 `git log --oneline <上次发布点>..HEAD` 列出提交。
+3. 按 Added / Fixed / Changed 归组，每条一行，保留短提交哈希。
+```
+
+上面的正文是最小版；本课范例目录 `release-notes/` 中是逐步更完整的同款 SKILL.md，并附 `agents/openai.yaml` 侧车示例，可直接复制到自己的 `.agents/skills/` 下使用。
+
+2. 在项目根启动 `codex`，输入 `/skills`：列表中出现 release-notes，说明发现生效。
+
+3. 会话中输入 `$release-notes`：Codex 加载完整 SKILL.md 并按正文步骤执行。观察到的链条即开场的流程图：技能先以 name + description 进入初始列表，被选中后才读完整正文。
+
+## 发现路径
+
+Codex 把各作用域的 `.agents/skills` 汇总成一个技能集合：每个技能是一个目录，以其中的 SKILL.md 为入口，各作用域只是叠加来源，没有覆盖关系。
+
+### 扫描规则与重名
+
+- 仓库扫描从 `$CWD` 逐级向上到仓库根，中间每一层的 `.agents/skills` 都会被纳入；官方文档以 `$CWD`、`$CWD/../`、`$REPO_ROOT` 三个层级作为典型示例。
+- 技能目录支持 symlink：Codex 跟随链接读取目标目录。
+- 重名不合并：两个目录的 SKILL.md 取了相同的 `name` 时，两个技能都会出现在选择列表里。要精确控制其中之一，用启停规则的 `path` 选择器（见启停配置）。
+
+### 系统内置技能
+
+Codex 自带 skill-creator（创建技能）与 skill-installer（安装技能），默认启用并进入初始列表；可用 `[skills.bundled]` 整体关闭（见启停配置）。起步阶段可先用 `$skill-creator` 生成技能骨架，再按 [2.1 编写 Skills](?path=/docs/writing-skills--docs) 补全规范字段。
+
+### 旧路径兼容性
+
+2025 年 12 月实验期的技能路径是 `~/.codex/skills`；现行官方文档统一为 `.agents/skills`，且不再提及旧路径。旧路径是否仍被兼容，官方未给出说明——依赖旧位置的技能应迁移到 `.agents/skills`，再用 `/skills` 实测确认（未获官方证实，本课按不确定标注）。
+
+## SKILL.md 与技能目录
+
+技能目录的最小结构是一个 SKILL.md；可选目录 `scripts/`（可执行脚本）、`references/`（按需读取的参考文档）、`assets/`（静态资源）按渐进式披露组织细节，约定见 [2.1 编写 Skills](?path=/docs/writing-skills--docs)。Codex 侧的硬性要求只有一条：frontmatter 必须含 `name` 与 `description`——`name` 是 `$` 提及与启停匹配的标识，`description` 同时决定隐式触发和初始列表展示。
+
+Codex 另接受一个专有的侧车文件：技能目录下的 `agents/openai.yaml`，承载界面元数据与策略。
+
+### agents/openai.yaml
+
+可选文件，Codex 读取它补充三层信息：
+
+- `interface`：UI 元数据，如 `display_name`、`short_description`、`default_prompt`、图标与品牌色，用于 ChatGPT/Codex 界面展示。
+- `policy.allow_implicit_invocation`：默认 `true`；设为 `false` 后 Codex 不再按 description 隐式触发该技能，`$skill` 显式调用仍然可用。
+- `dependencies.tools`：声明技能依赖的外部工具（例如某个 MCP 服务器）——细节属于 [3.3](?path=/docs/codex-config-mcp--docs)，本课只提示存在。
+
+侧车示例（可运行版含中文注释，见范例目录 `release-notes/agents/openai.yaml`）：
+
+```yaml
+interface:
+  display_name: 发布说明整理
+  short_description: 从 git 提交整理 changelog
+  default_prompt: 整理本次发布说明
+policy:
+  allow_implicit_invocation: true
+```
+
+## 技能调用
+
+调用有显式与隐式两条路，都会先经过初始列表再加载完整正文：
+
+- **显式 `$` 提及：** 在 Codex CLI/IDE 会话中输入 `$` 从提示列表选择技能，如 `$skill-creator`，也可以带参数，如 `$skill-installer linear`。运行 `/skills` 可查看当前已启用的技能。ChatGPT 中对应写法是 `@` 提及（如 `@skill-creator`）。
+- **按 description 隐式匹配：** 请求内容与某技能 description 写明的场景吻合时，Codex 自动选用它。`allow_implicit_invocation: false` 可以关掉单技能的隐式触发。
+- **渐进式披露：** 初始列表只含 name、description 和文件路径（Codex 额外带 path）；技能被选中后才读取完整 SKILL.md，正文本身不受初始列表预算约束。
+
+## 上下文预算
+
+初始技能列表受固定预算约束，直接影响"哪些技能能被模型看见"：
+
+- 默认上限为模型上下文窗口的 2%；上下文窗口未知时按 8000 字符计。
+- 超限后 Codex 先缩短技能 description；技能很多时可能直接从初始列表省略部分技能，并给出警告。
+- 可用 `skills.max_context_tokens` 显式调整预算，显式值上限 10000。
+- 预算只约束初始列表；选中技能后加载的完整 SKILL.md 不受它限制。
+- `skills.include_instructions`（默认 `true`）控制是否把技能的自动说明放进模型上下文；技能不多时保持默认即可。
+
+判断技能"消失"的原因时，先看是不是预算问题（见常见问题）。
+
+## 启停配置
+
+技能的启停写在 `config.toml`（用户级 `~/.codex/config.toml`；`[skills.bundled]` 亦可在受信任项目的 config 中关闭内置技能），修改后需重启 Codex 生效；技能目录本身的增删改会被自动检测，不需要重启。
+
+```toml
+# ~/.codex/config.toml
+
+[[skills.config]]
+path = "/abs/path/to/skill/SKILL.md"   # 或 name = "skill-name"，二选一
+enabled = false                        # 多条规则都命中同一技能时，最后一条生效
+
+[skills.bundled]
+enabled = false                        # 关闭全部系统内置技能（skill-creator、skill-installer 等）
+
+[skills]
+max_context_tokens = 5000              # 初始列表 token 预算，显式值上限 10000
+```
+
+规则要点：
+
+- `[[skills.config]]` 是数组，每条规则用 `path`（SKILL.md 绝对路径）或 `name`（精确技能名）选择目标，二者只能取一；`enabled` 控制启用或禁用。
+- 多条规则命中同一技能时**最后一条生效**，因此可以组合出"先按 name 批量关闭、再按 path 精确打开"的模式（反向同理）。
+- 技能调用的审批门控在 `approval_policy.granular.skill_approval`：设为 `true` 时技能脚本审批提示才会出现；审批体系整体属于 [3.3 Codex 配置与 MCP](?path=/docs/codex-config-mcp--docs)。
+
+## 最佳实践
+
+- **description 前置触发词。** 初始列表可能截断描述，把关键用途与触发场景写在前部；每个 description 保持简短，避免整个列表撞上预算、导致部分技能被省略。
+- **name 批量、path 精确。** 利用 last-match-wins：先按 `name` 关掉一类技能，再按 `path` 单独打开例外；重名技能只能用 `path` 区分。
+- **按作用域放技能。** 个人通用技能放 `$HOME/.agents/skills`，仓库流程技能放仓库 `.agents/skills`；symlink 可以把统一维护的技能分发到多个仓库，但重名会同时出现在选择列表，需留意。
+- **不需要的内置技能整体关闭。** 团队不使用 skill-creator / skill-installer 时，`[skills.bundled] enabled = false` 能减少初始列表占用。
+
+## 常见问题
+
+- 修改 config.toml 后技能启停没有生效
+  重启 Codex 再验证：config 键的变化不热加载；技能目录内容的增删改才会被自动检测。
+- 选择列表里出现两个同名技能，`$name` 不确定选中哪个
+  Codex 不合并重名，两个技能都会出现。用 `[[skills.config]]` 的 `path` 选择器精确禁用其中一个，或修正其中一个的 `name`。
+- 某个技能没出现在初始列表，或描述显示不全
+  多为初始列表超预算：Codex 先缩短 description，技能过多时省略部分并警告。缩短相关技能的 description，或调高 `skills.max_context_tokens`（上限 10000）后重启验证。
+- 技能没有被隐式触发
+  检查该技能 `agents/openai.yaml` 的 `allow_implicit_invocation` 是否为 `false`；再看 description 是否写明了当前场景的触发条件。显式 `$name` 调用始终可用。
+- 旧教程把技能放在 `~/.codex/skills`，现在没被发现
+  现行发现路径是 `.agents/skills`；旧路径兼容性无官方说明。把技能迁移到 `.agents/skills` 对应作用域后，用 `/skills` 实测确认。
+
+## 总结回顾
+
+摘要：
+
+Codex 从多个作用域发现技能：仓库内从 `$CWD` 逐级向上到仓库根的每一层 `.agents/skills`，用户级 `$HOME/.agents/skills`，管理员级 `/etc/codex/skills`，外加默认启用的系统内置技能（skill-creator、skill-installer）；扫描支持 symlink，重名不合并。启停与预算由 `config.toml` 控制：`[[skills.config]]` 按 `path` 或 `name` 加 `enabled` 启停（多条命中最后一条生效），`[skills.bundled]` 整体关闭内置技能，`skills.max_context_tokens` 调整初始列表预算（显式值上限 10000，默认为上下文窗口的 2%）。调用上，`$` 显式提及（ChatGPT 用 `@`）与按 description 的隐式匹配都只依赖初始列表中的 name + description（Codex 另含 path），技能被选中后才加载完整 SKILL.md；预算超限时 Codex 先缩短描述、技能过多则省略并警告。改 config 需重启，技能目录变更自动检测。
+
+一句话：
+
+> 技能的发现靠目录、触发靠 description、控制靠 config.toml——初始列表只有名字和描述，完整指令在选中后才加载。
+
+知识要点：
+
+- Codex 从哪些路径发现技能？仓库扫描的边界在哪里？
+- `$` 显式调用与 description 隐式匹配分别怎么工作？如何禁用单技能的隐式触发？
+- 初始技能列表的默认预算是多少？超限后 Codex 如何处理？
+- `[[skills.config]]` 的 `path` / `name` / `enabled` 如何配合？多条规则命中时以哪条为准？
+- 如何整体关闭系统内置技能？哪些配置改动需要重启 Codex？
+
+## 参考资料
+
+- [Build skills — Codex 官方文档](https://learn.chatgpt.com/docs/build-skills)
+- [Config reference — Codex 官方文档（skills 配置）](https://learn.chatgpt.com/docs/config-file/config-reference)
+- [Skills and plugins — Codex 官方文档](https://learn.chatgpt.com/docs/skills-and-plugins)

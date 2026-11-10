@@ -1,0 +1,194 @@
+import { Canvas, Controls, Meta } from '@storybook/addon-docs/blocks';
+import * as PluginManifest from './plugin-manifest.stories';
+
+<Meta of={PluginManifest} name="Docs" />
+
+# plugin.json
+
+`plugin.json` 是 Agent 插件根目录唯一要求的可移植清单：客户端加载插件时必须先读取并校验它，通过之后才会去发现 `skills/`、`mcp.json` 等组件。它最重要的特征是**封闭 schema**——顶层字段是一张固定的白名单，每条规则都有明确的失败后果。读完本课，你应能对任何一份清单给出三选一判定：校验通过、带非致命警告通过、致命拒绝。「失败边界」小节的校验器会把任何 JSON 文本即时判为这三档之一，本文所有结论都可以在那里核对。
+
+清单 schema 没有默认值概念，字段的全部约束集中在这张表里，可作全课回查入口：
+
+| 字段 | 必填 | 类型 | 约束与默认 |
+| --- | --- | --- | --- |
+| `$schema` | 必填 | string | 必须精确等于 `https://agent-plugins.org/schemas/1.0.0/plugin.schema.json`；客户端本地校验，不得联网取 schema |
+| `name` | 必填 | string | 1–64 字符；仅小写字母、数字、`-`、`.`；首尾必须是字母数字；禁止连续 `--` 或 `..` |
+| `version` | 可选 | string | 推荐 SemVer；不是 SemVer 也不会被拒绝 |
+| `description` | 可选 | string | 无格式约束 |
+| `author` | 可选 | object | 仅允许 `name`、`email`、`url` 三个字符串子字段；多一个子字段即无效 |
+| `homepage` | 可选 | string | 推荐填 URL；语法不校验 |
+| `repository` | 可选 | string | 推荐填 URL；语法不校验 |
+| `license` | 可选 | string | 推荐 SPDX 标识符；语法不校验 |
+| `keywords` | 可选 | string[] | 字符串数组，供搜索与发现使用 |
+| `extensions` | 可选 | object | 键为扩展命名空间，约定反向域名；每个值必须是对象 |
+
+## 快速上手
+
+最小合法清单只包含两个必填字段 `$schema` 与 `name`：
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "deployment.tools"
+}
+```
+
+把它放进插件根目录的 `plugin.json`，它就已经完全合法，支持 Agent Plugins 1.0.0 的客户端都必须接受。日常项目通常再补几个可选元数据：
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "deployment.tools",
+  "version": "1.0.0",
+  "description": "部署与运维工具集",
+  "license": "MIT",
+  "keywords": ["deploy", "ops"]
+}
+```
+
+想核对一份清单的判定，把 JSON 粘贴到「失败边界」小节校验器的「清单内容」输入框即可；哪些写法会得到警告或拒绝，见该节的证据表。
+
+## 字段白名单
+
+规范原文只有一句：**The manifest schema is closed**——顶层只允许开场参考表中的 10 个字段，没有"再加一个自己的可移植字段"这种扩展位。这条设计把两类需求分开：
+
+- 可移植元数据（名字、版本、许可证……）必须落在白名单字段里，所有客户端按同一含义解释它们。
+- 客户端专属数据有专门入口：`extensions` 字段（内容机制见「客户端扩展」课程），而不是发明顶层字段。
+
+于是每个顶层字段只有两种身份：白名单内，参与校验与解释；白名单外，客户端报告并忽略（处理规则见失败边界）。注意"封闭"不等于"多写一个字段就拒绝"——多写的顶层字段走的是非致命路径。
+
+规范文本与机器可读 schema 冲突时，以规范文本为准；本课结论均出自规范正文并经 schema 文件核对。
+
+### name
+
+`name` 是插件的人类可读名字，也是包标识符，它是清单里唯一有自由文本格式硬约束的字段。规则四条：
+
+1. 长度 1–64 字符；
+2. 只能使用小写字母 `a-z`、数字 `0-9`、连字符 `-`、句点 `.`；
+3. 第一个和最后一个字符必须是字母数字；
+4. 不允许连续的 `--` 或 `..`。
+
+| 合法 | 非法 | 非法原因 |
+| --- | --- | --- |
+| `my-plugin` | `My-Plugin` | 含大写字母 |
+| `acme.tools` | `-start` | 首字符不是字母数字 |
+| `lint3r` | `has--double` | 连续连字符 |
+| `a` | `too.many..dots` | 连续句点 |
+| | `""`（空字符串） | 长度为 0 |
+
+规则对应的 schema pattern，校验工具可直接使用：`^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$`。违反任何一条都是致命违规（见失败边界）。
+
+### 元数据字段
+
+`version`、`description`、`author`、`homepage`、`repository`、`license`、`keywords` 七个字段的共同规则是：**JSON 类型必须正确，字符串语法不校验**。规范明确列出：version 不是合法 SemVer、homepage / repository / author.url 不是合法 URL、author.email 不是合法邮箱、license 不是 SPDX 标识符，客户端都不得仅因此拒绝清单。这让清单对工具链友好（推荐 SemVer 与 SPDX），又不会因为"写法不标准"而加载失败。
+
+逐字段的要点：
+
+- `version`：推荐 SemVer（如 `1.0.0`）；
+- `description`、`homepage`、`repository`：纯字符串，客户端原样使用；
+- `license`：推荐 SPDX 标识符（如 `MIT`、`Apache-2.0`）；
+- `keywords`：字符串数组；数组里有非字符串成员是 schema 违规；
+- `author`：对象只允许 `name`、`email`、`url` 三个字符串子字段——这是元数据里最隐蔽的坑：author 自身也是封闭的，多写一个子字段（比如 `role`）就使整份清单无效，属于致命违规。
+
+### extensions
+
+`extensions` 是客户端专属数据在清单里的唯一合法入口。结构两层：
+
+- **键**：扩展命名空间。规范要求客户端专属数据必须挂在反向域名命名空间下（如 `com.example.codex`），并建议客户端基于自己控制的域名且保持稳定，避免不同客户端互相冲突。
+- **值**：必须是对象。每个命名空间里放什么、怎么校验、失败怎么办，由实现该命名空间的客户端自行定义。
+
+两条关键边界：
+
+- 客户端必须忽略自己不实现的命名空间条目，且**不校验其值的内容**——给一个陌生命名空间加数据不会导致加载失败，只是数据没人用。
+- 命名空间键的格式不在清单 schema 校验范围内：写 `mydata` 这样的键不会让插件被拒，只是不符合客户端发布扩展格式时的社区约定。
+
+`extensions` 的使用方式与同名扩展目录等机制属于「客户端扩展」课程，本课只关心它在清单里的合法性。
+
+## 失败边界
+
+这是本课最重要的判断：**清单层面的违规分两档处理，非致命豁免正好两处，其余一律致命**。客户端先校验清单、后发现组件——这正是致命判定能拦截整个插件的原因。
+
+| 判定 | 触发条件 | 客户端行为 |
+| --- | --- | --- |
+| 非致命：报告并忽略 | 未知顶层字段 | 报告该字段并忽略，继续加载插件；不得为它赋予语义 |
+| 非致命：报告并忽略 | `extensions` 的值不是对象 | 报告并忽略整个 `extensions` 字段，继续加载组件 |
+| 致命：拒绝整个插件 | 其余一切 schema 违规 | 拒绝插件，不发现、不执行任何组件 |
+
+致命一侧的高频触发点：
+
+- 缺少必填字段（没有 `$schema` 或 `name`）——拒绝时客户端应报告是哪个必填字段无效；
+- `$schema` 的值不是 1.0.0 的精确规范值——客户端用它选择本地校验规则，不识别的版本直接拒绝；客户端加载时也不得联网获取 schema，全部本地校验；
+- `name` 违反命名规则；
+- 字段 JSON 类型错误（如 `version` 写成数字、`keywords` 写成字符串）；
+- `author` 出现白名单外的子字段，或 `extensions` 某个命名空间的值不是对象；
+- 文件不是合法 JSON，或顶层不是对象。
+
+两条通用原则：
+
+- 任何一条致命违规都会拒绝整个插件，与其他字段是否完美无关；
+- "报告并忽略"不等于"通过"：客户端会把问题报告出来，但插件其余部分照常加载。
+
+```mermaid
+flowchart TD
+    A["客户端找到 plugin.json"] --> B{"是合法 JSON<br/>且顶层是对象？"}
+    B -- "否" --> X["致命：拒绝插件"]
+    B -- "是" --> C["逐个顶层字段校验"]
+    C -- "白名单外的字段" --> D["非致命：报告并忽略"]
+    C -- "extensions 的值不是对象" --> E["非致命：报告并忽略整个字段"]
+    C -- "其余 schema 违规<br/>缺必填 / name 非法 / 类型错误" --> X
+    C -- "全部通过" --> G["加载成功，开始发现组件"]
+    D --> G
+    E --> G
+```
+
+图中是逐字段的判定路径；实际加载时任何一条致命违规都直接走向拒绝。
+
+下面这份校验器实现了上表全部规则。在「清单内容」里粘贴或编辑 JSON，画布横幅立即变色，读数逐条给出违规字段与原因：
+
+<Canvas of={PluginManifest.Interactive} />
+<Controls of={PluginManifest.Interactive} />
+
+可观察证据表——在默认内容上做以下操作，核对判定：
+
+| 在「清单内容」中操作 | 预期判定 | 判定原因 |
+| --- | --- | --- |
+| 什么都不改 | 校验通过 | 白名单内字段，类型与取值全部合法 |
+| `name` 改为 `"My-Plugin"` | 致命 | 含大写字母，违反 name 字符集 |
+| `name` 改为 `"-start"` | 致命 | 首字符必须是字母数字 |
+| `name` 改为 `"has--double"` | 致命 | 连续连字符 `--` |
+| 删除整个 `"name"` 字段 | 致命 | 缺少必填字段 |
+| 把 `license` 的值改为 `123` | 致命 | JSON 类型错误：必须是字符串 |
+| 把 `license` 的值改为 `"not-a-spdx-id"` | 校验通过 | SPDX 语法不校验，类型正确即可 |
+| 顶层加 `"publisher":"acme"` | 通过 + 1 条警告 | 未知顶层字段：报告并忽略，其余照常加载 |
+| 顶层加 `"extensions":"oops"` | 通过 + 1 条警告 | extensions 不是对象：报告并忽略整个字段 |
+| 顶层加 `"extensions":{"com.example.codex":{"menu":"Deploy"}}` | 校验通过 | 命名空间的值是对象；未实现的命名空间被忽略 |
+| 加 `"author":{"name":"Acme","role":"dev"}` | 致命 | author 只允许 name、email、url 三个子字段 |
+| `$schema` 值中的 `1.0.0` 改为 `2.0.0` | 致命 | 不识别的 schema 版本，客户端拒绝 |
+| 清空后输入 `not json` | 致命 | 不是合法 JSON，无法解析 |
+
+每条判定都能在 Show code 的 `validateManifest` 里找到对应分支；校验器只实现规范规则，不做任何客户端私有扩展。
+
+## 总结回顾
+
+摘要：
+
+`plugin.json` 是插件根目录唯一的可移植清单，schema 封闭：顶层只有 10 个白名单字段，必填只有 `$schema` 与 `name`，最小合法清单因此只有两个字段。`name` 是唯一的自由文本格式硬约束（1–64 字符、小写字母数字与 `-` `.`、首尾字母数字、禁 `--` 与 `..`）；其余元数据字段只校验 JSON 类型，SemVer、URL、SPDX 语法不规范不拒绝，但 `author` 对象自身封闭、多一个子字段即无效。失败边界只留两处非致命豁免——未知顶层字段与 `extensions` 整体不是对象——其余一切 schema 违规都致命，客户端拒绝整个插件且不发现、不执行任何组件。
+
+一句话：
+
+> 清单校验是封闭白名单加两处豁免：未知顶层字段和 extensions 非对象被报告并忽略，其余违规一律致命。
+
+知识要点：
+
+- 最小合法清单需要哪两个字段？`$schema` 的精确值是什么？
+- `name` 的四条命名规则是什么？哪些常见写法非法？
+- `version` 不是 SemVer、`license` 不是 SPDX 会被拒绝吗？什么情况下会？
+- 哪两类违规是非致命的？客户端分别怎么处理？
+- 在 `author` 里加一个自定义子字段会怎样？
+- 客户端会联网下载 schema 来校验清单吗？
+
+## 参考资料
+
+- [Agent Plugins v1.0.0 规范文本（清单与失败边界章节）](https://agent-plugins.org/specification.md)
+- [plugin.json JSON Schema（1.0.0）](https://agent-plugins.org/schemas/1.0.0/plugin.schema.json)
+- [插件作者指南：Manifest](https://agent-plugins.org/plugin-authors/manifest.md)

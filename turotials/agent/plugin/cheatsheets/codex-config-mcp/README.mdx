@@ -1,0 +1,345 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="codex-config-mcp" title="Codex 客户端/Codex 配置与 MCP" name="Docs" />
+
+# Codex 配置与 MCP
+
+Codex 的行为配置集中在一份 `config.toml`：MCP 服务器在 `[mcp_servers]` 下接入，插件捆绑的服务器在 `plugins."<插件>@<市场>"` 下用同样的键调策略，审批档位（`approval_policy`）与沙箱档位（`sandbox_mode`）决定代理越过边界前要不要停下来问。本课讲 config.toml 的文件模型（位置、项目作用域、profiles、项目信任）、MCP 服务器的完整配置、插件捆绑 MCP 的策略控制，以及审批与沙箱中与技能/插件联动的部分。技能的发现与启停见 [3.1 Codex Skills](?path=/docs/codex-skills--docs)，插件打包与市场见 [3.2 Codex 插件与市场](?path=/docs/codex-plugins--docs)，MCP 传输协议语义见 [2.2 接入 MCP](?path=/docs/mcp-servers--docs)；模型/provider、通知、遥测等键不属于本课范围。
+
+```mermaid
+flowchart TD
+  U["用户级 ~/.codex/config.toml<br/>mcp_servers · approval_policy · sandbox_mode"] --> L["配置合并"]
+  P["项目级 .codex/config.toml<br/>仅受信任项目加载"] --> L
+  F["profile 文件<br/>$CODEX_HOME/profile-name.config.toml"] -. "--profile profile-name 选择" .-> L
+  L --> S["会话生效<br/>MCP 服务器 · 审批门 · 沙箱边界"]
+```
+
+`[mcp_servers]` 常用键（详细讨论见后续小节；"—"表示官方未声明默认值）：
+
+| 键 | 默认值 | 说明 |
+| --- | --- | --- |
+| `command` | — | stdio 必填：服务器启动命令 |
+| `args` | — | 启动命令参数数组 |
+| `cwd` | — | stdio 进程工作目录 |
+| `env` | — | 注入服务器进程的环境变量 `{ KEY = "val" }` |
+| `env_vars` | — | 按名转发的环境变量白名单；元素为变量名或 `{ name, source }` |
+| `url` | — | Streamable HTTP 必填：服务器 URL |
+| `bearer_token_env_var` | — | 从指定环境变量读取 Bearer 令牌 |
+| `http_headers` / `env_http_headers` | — | 静态请求头 / 值取自环境变量的请求头 |
+| `http_headers_helper` | — | 打印 JSON 请求头的本地命令；仅限本地 HTTP 连接 |
+| `enabled` | — | 设 `false` 停用服务器（保留配置） |
+| `required` | — | 设 `true` 后该服务器未就绪则启动失败 |
+| `startup_timeout_sec` | `10` | 启动超时（秒） |
+| `tool_timeout_sec` | `60` | 单次工具调用超时（秒） |
+| `startup_readiness` | `"connection"` | `"catalog"` 允许缓存工具目录满足启动，工具调用仍需真实连接 |
+| `enabled_tools` / `disabled_tools` | — | 工具白名单 / 黑名单（黑名单在白名单之后应用） |
+| `default_tools_approval_mode` | — | `auto` / `prompt` / `writes` / `approve` |
+| `auth` | `"oauth"` | HTTP 鉴权方式；另一取值 `"chatgpt"` |
+| `oauth` | — | `{ client_id, client_secret, callback_url, callback_port }` |
+| `mcp_optional_startup_grace_ms`（顶层） | `1000` | 等 optional 服务器的宽限；设 `0` 等满各自 `startup_timeout_sec` |
+
+## 快速上手
+
+用 CLI 三步接入一个 stdio 服务器并确认连接：
+
+1. 终端里添加（命令会把条目写进 config.toml；`--` 之后是 stdio 启动命令，`--env VAR=VALUE` 可重复附加环境变量）：
+
+```bash
+codex mcp add context7 -- npx -y @upstash/context7-mcp
+```
+
+2. 查看已配置的服务器：
+
+```bash
+codex mcp list
+```
+
+3. 启动 `codex` 会话，输入 `/mcp`：context7 出现在已连接列表即闭环。
+
+等价的手写条目（放进 `~/.codex/config.toml`）：
+
+```toml
+[mcp_servers.context7]
+command = "npx"
+args = ["-y", "@upstash/context7-mcp"]
+```
+
+## config.toml 文件模型
+
+配置分用户级与项目级两层：用户级永远加载，项目级只有受信任项目才加载；profile 文件提供可切换的第三套来源，项目信任决定项目层的去留。
+
+### 用户级与项目级
+
+- 用户级配置位于 `~/.codex/config.toml`；桌面端、CLI、IDE 扩展共享这一份配置。
+- 项目级配置在项目根的 `.codex/config.toml`。官方明确：Codex 只在信任该项目时才加载项目级配置；受信任时，项目设置覆盖用户级与受管默认。
+- 项目级不能覆盖机器级键。以下键在项目配置中被忽略：`openai_base_url`、`chatgpt_base_url`、`apps_mcp_product_sku`、`model_provider`、`model_providers`、`notify`、`profile`、`profiles`、`experimental_realtime_ws_base_url`、`otel`——provider、通知、遥测类键放用户级。
+- 本课其余对象 `mcp_servers`、`approval_policy`、`sandbox_mode`、`[projects]` 不在禁键清单中，可以出现在受信任项目的配置里。
+
+文件顶部加一行 schema 声明，编辑器可获得补全（VS Code / Cursor 配 Even Better TOML 扩展）：
+
+```toml
+#:schema https://developers.openai.com/codex/config-schema.json
+```
+
+### profiles
+
+profile 文件与 `config.toml` 放在同一目录，命名为 `$CODEX_HOME/<profile>.config.toml`，启动时用 `--profile <name>` 选择。它适合维护一套可切换的替代设置；模型/provider、遥测这类机器级键不能进项目级，但可以放用户级或 profile 文件。
+
+### 项目信任 trust_level
+
+项目是否受信任决定项目层是否加载，声明在用户级 `[projects."路径"]`：
+
+```toml
+[projects."/Users/me/work/sandbox-demo"]
+trust_level = "untrusted"   # 或 "trusted"
+```
+
+- 受信任项目加载整个项目级 `.codex/` 层：项目本地 config、hooks、rules。
+- 不受信项目跳过这整层——"包括项目本地配置、hooks 与 rules"。
+- `approval_policy = "untrusted"` 已退役且不再受支持（旧值可能导致 Codex 与 ChatGPT Work 无法启动）。需要更严的命令审批时，迁移写法就是把项目标为 `trust_level = "untrusted"`：命令需要审批，除非执行策略规则放行，同时项目本地配置也被禁用。
+- 与 [3.2](?path=/docs/codex-plugins--docs) 的桥接：项目级插件启停 `[plugins."插件@市场"]` 属于项目配置，只在受信任项目生效。
+
+## mcp_servers 服务器配置
+
+每个 MCP 服务器是 `[mcp_servers.<名字>]` 下的一张表；名字自取，用于引用与启停。两种传输决定必填键：stdio 必填 `command`（Codex 以子进程方式拉起服务器），Streamable HTTP 必填 `url`（连接远程 HTTP 端点）。
+
+### stdio 服务器
+
+最小条目只需要启动命令：
+
+```toml
+[mcp_servers.context7]
+command = "npx"
+args = ["-y", "@upstash/context7-mcp"]
+```
+
+环境变量有两条通路，别混用：
+
+- `env`：把写死的值注入服务器进程，可用内联表 `env = { KEY = "val" }`，也可用 `[mcp_servers.<名字>.env]` 子表。
+- `env_vars`：按名转发 Codex 本机已有的环境变量（白名单）。元素可以是字符串（默认 `source = "local"`，读 Codex 本机环境）或 `{ name = "REMOTE_TOKEN", source = "remote" }`——`"remote"` 用于远程 MCP stdio 场景。
+
+```toml
+[mcp_servers.context7]
+command = "npx"
+args = ["-y", "@upstash/context7-mcp"]
+env_vars = ["HTTP_PROXY"]
+
+[mcp_servers.context7.env]
+DISABLE_VERSION_HEADER = "1"
+```
+
+### Streamable HTTP 服务器
+
+官方示例：
+
+```toml
+[mcp_servers.figma]
+url = "https://mcp.figma.com/mcp"
+bearer_token_env_var = "FIGMA_OAUTH_TOKEN"
+http_headers = { "X-Figma-Region" = "us-east-1" }
+```
+
+请求头有三个来源：
+
+- `http_headers`：静态键值。
+- `env_http_headers`：值为环境变量名，请求头的实际值从对应环境变量读取。
+- `http_headers_helper`：一个本地命令，打印 `{"Header-Name": "value"}` 形式的 JSON。Codex 缓存其输出，同源请求返回 401/403 后若值有变化会刷新一次。仅限本地 HTTP 连接（不用于 stdio 或远程执行）；显式 bearer 令牌与 OAuth 优先于 helper，OAuth 因 scope 不足返回 403 时不触发刷新。
+
+### 启停、超时与就绪
+
+- `enabled = false` 停用服务器但保留配置，重新打开即恢复。
+- `required = true` 后，该服务器未就绪则 Codex 启动整体失败；未设 required 的服务器不阻塞启动。
+- `startup_timeout_sec`（默认 10）与 `tool_timeout_sec`（默认 60）分别约束启动与单次工具调用。
+- `startup_readiness` 默认 `"connection"`，要求真实连接才算就绪；`"catalog"` 允许有效的缓存工具目录满足启动，但工具调用仍需真实连接。
+- 顶层 `mcp_optional_startup_grace_ms`（默认 1000）控制构建初始工具目录时等 optional 服务器多久；设 `0` 则等满各自 `startup_timeout_sec`。required 服务器始终使用自己的启动超时。
+
+低频键一行带过：`supports_parallel_tool_calls`（默认 `false`）、`tool_input_schema_max_bytes`（默认 5000）、`environment_id`（默认 `"local"`）、`oauth_resource`、`omit_tools_from`（`direct` / `deferred` / `code_mode`）。
+
+### 工具过滤与逐工具审批
+
+```toml
+[mcp_servers.figma]
+enabled_tools = ["get_code", "get_metadata"]   # 白名单
+disabled_tools = ["delete_file"]               # 黑名单，在白名单之后应用
+
+[mcp_servers.figma.tools.delete_branch]
+approval_mode = "approve"                      # 逐工具覆盖
+output_token_limit = 4000                      # 单工具输出预算
+```
+
+- `enabled_tools` 是允许清单，`disabled_tools` 是拒绝清单，后者在白名单之后应用——组合可实现"先放行一批、再剔除少数"。
+- 服务器级 `default_tools_approval_mode` 是该服务器全部工具的默认审批行为，取值 `auto`、`prompt`、`writes`、`approve`；`tools.<tool>.approval_mode` 逐工具覆盖。四个取值中官方明确定义了 `writes`：未标注 read-only 的工具调用需要批准；其余三值官方文档未逐一展开语义（本课按不确定标注，实际行为以 `/mcp` 状态与实测为准）。
+- 另有一条与取值无关的硬性规则：工具声明 destructive 注解时调用总是需要审批，除非同时声明 read 注解（read 优先）。
+- `output_token_limit` 是单个工具输出的正数 token 预算，作用于标准的 20% 序列化余量之前，覆盖该工具默认的输出截断预算。
+
+### OAuth 鉴权
+
+HTTP 服务器的鉴权有两条路径：
+
+```toml
+[mcp_servers.linear]
+url = "https://mcp.linear.app/mcp"
+scopes = ["read", "write"]
+
+[mcp_servers.linear.oauth]
+client_id = "my-client-id"
+# client_secret = "..."     # 可选
+# callback_url = "..."      # 可选
+# callback_port = 1455      # 可选
+```
+
+- `auth = "oauth"`（默认）使用已存储的 OAuth 凭据；`auth = "chatgpt"` 用当前会话鉴权（仅限可信的第一方源，OAuth 兜底）。凭据解析不到时，Codex 以未鉴权方式连接——需要鉴权的服务器单独跑 `codex mcp login`。
+- 回调地址：服务器级 `oauth.callback_url` / `oauth.callback_port` 优先于全局 `mcp_oauth_callback_url` / `mcp_oauth_callback_port`；都未设时，callback URL 回落 `http://127.0.0.1/callback`，端口由 OS 临时分配。
+- scope 用 `mcp_servers.<名字>.scopes` 声明，登录时 `--scopes` 可覆盖。
+- OAuth 客户端注册支持 CIMD 与 DCR；配置了 `client_id` 时它总是优先于动态注册。
+
+### codex mcp 子命令与 /mcp
+
+```bash
+# stdio：-- 之后是启动命令；--env 可重复
+codex mcp add <server-name> --env VAR1=VALUE1 -- <stdio server-command>
+codex mcp add context7 -- npx -y @upstash/context7-mcp
+
+# HTTP：--url 加可选 OAuth 客户端
+codex mcp add example --url https://mcp.example.com --oauth-client-id my-client
+codex mcp add example --url https://mcp.example.com --oauth-client-id my-client --oauth-client-secret "$MCP_CLIENT_SECRET"
+
+codex mcp list                                        # 查看已配置服务器
+codex mcp login <server-name>                         # OAuth 登录
+codex mcp login <server-name> --no-browser            # 手动粘贴回调 URL
+codex mcp login <server-name> --scopes read,write     # 覆盖 scope
+codex mcp login <server-name> --oauth-client-registration cimd|dcr   # 默认 auto
+```
+
+- `codex mcp add` 会打印需要向授权服务器登记的回调 URL。
+- `--no-browser`：把打印出的 URL 在别处打开，完成授权后把完整回调 URL 粘回终端。
+- 会话内 `/mcp`（codex TUI 与桌面端 composer）查看活动/已连接的服务器状态；IDE 扩展在 MCP 服务器列表里显示状态并提供 Authenticate 操作；ChatGPT web 没有本地命令菜单，用 Plugins 标签管理工具。
+- 其余子命令见 `codex mcp --help`。
+
+## 插件捆绑的 MCP 服务器
+
+插件可以自带 MCP 服务器：服务器由插件清单（`mcp.json`）拉起，transport 与实现在插件作者手里——用户配置不能改传输方式，只能控制状态与审批策略。键格式为 `plugins."<插件名>@<市场名>".mcp_servers.<服务器名>`，键与自建服务器相同：
+
+```toml
+[plugins."sample@test".mcp_servers.sample]
+enabled = true
+default_tools_approval_mode = "prompt"
+enabled_tools = ["read", "search"]
+
+[plugins."sample@test".mcp_servers.sample.tools.search]
+approval_mode = "approve"
+```
+
+- 插件整体的启停（`[plugins."插件@市场"] enabled`）见 [3.2](?path=/docs/codex-plugins--docs)；这里是往下钻一层——逐服务器、逐工具的策略。
+- 插件 HTTP 服务器可在 `.mcp.json` 里声明 OAuth，字段用 camelCase：`clientId`、`callbackUrl`、`callbackPort`。插件声明的 `callbackPort` 覆盖全局 `mcp_oauth_callback_port`，未声明时用临时端口；注意 `callbackUrl` 里带的端口不会选定监听端口。
+
+## 审批模式
+
+沙箱定义技术边界，审批策略决定代理越过边界前何时必须停下来问——离开沙箱执行命令、访问网络、写工作区之外的文件，都由 `approval_policy` 管辖。
+
+| 取值 | 行为 |
+| --- | --- |
+| `"on-request"` | 交互运行的选择：沙箱允许的命令直接执行；越界动作（离开沙箱、联网、工作区外写入）请求批准 |
+| `"never"` | 关闭全部审批提示（`--ask-for-approval never` / `-a never`）；与所有 `--sandbox` 档位兼容 |
+| `{ granular = { ... } }` | 五类提示分别放行或自动拒绝，见 granular 细粒度审批 |
+
+- `approval_policy = "untrusted"` 已退役且不再受支持，`"on-failure"` 已废弃；迁移写法见项目信任小节。
+- CLI 侧 `--sandbox <mode>` 与 `--ask-for-approval <policy>` 组合成常见预设：Auto = `workspace-write` + `on-request`；全开放 = `danger-full-access` + `never`；`--dangerously-bypass-approvals-and-sandbox`（`--yolo`）官方标注不推荐。
+- MCP 侧的硬性规则再强调一次：destructive 注解的工具调用总是需要审批（read 注解优先），与档位取值无关。
+
+### granular 细粒度审批
+
+granular 形式把提示按类别拆开：某键设 `true` 则该类提示允许出现（而不是被自动拒绝），设 `false` 则自动拒绝：
+
+```toml
+approval_policy = { granular = { sandbox_approval = true, rules = true, mcp_elicitations = true, request_permissions = false, skill_approval = false } }
+```
+
+| 键 | 门控的提示类别 |
+| --- | --- |
+| `sandbox_approval` | 沙箱升级（在沙箱之外执行命令） |
+| `rules` | 执行策略（execpolicy）规则标记为 prompt 的命令 |
+| `mcp_elicitations` | MCP 服务器主动发起的 elicitation 提示（默认自动拒绝，设 `true` 才会出现） |
+| `request_permissions` | request_permissions 类提示 |
+| `skill_approval` | 技能脚本审批——[3.1](?path=/docs/codex-skills--docs) 提到的技能审批门控就在这里 |
+
+审批动作本身由 `approvals_reviewer` 路由：默认 `"user"`（人来审）；`"auto_review"` 交给 reviewer 子代理——它只审查本就需要审批的动作（沙箱逃逸、被拦网络、副作用工具调用等），不改变沙箱边界；沙箱内允许的动作跳过审查，critical-risk 动作被拒绝，审查失败或超时按拒绝处理（fail closed）。
+
+## 沙箱档位
+
+| 档位 | 边界 |
+| --- | --- |
+| `read-only` | 只能查看文件；改文件或执行命令需审批 |
+| `workspace-write` | 可读文件、在工作区内写入、执行常规本地命令；官方称其为"本地工作的默认低摩擦模式" |
+| `danger-full-access` | 无沙箱限制——文件系统与网络边界一并移除 |
+
+`workspace-write` 的边界用 `[sandbox_workspace_write]` 调整：
+
+| 键 | 说明 |
+| --- | --- |
+| `writable_roots` | 字符串数组：追加可写根目录——"在不整体拆除沙箱的前提下扩大可改范围" |
+| `network_access` | 布尔：沙箱内是否允许出站网络 |
+| `exclude_tmpdir_env_var` / `exclude_slash_tmp` | 与临时目录写入相关的开关（TMPDIR 环境变量 / `/tmp`） |
+
+边界注记：
+
+- 可写根内的 `.git`、`.agents`、`.codex`、`.aws` 保持只读——插件清单、技能与 Codex 配置不会被代理改写。
+- 顶层 `default_permissions` 提供内建档位 `:read-only`、`:workspace`、`:danger-full-access`；官方要求不与 `sandbox_mode` / `[sandbox_workspace_write]` 组合使用。
+- 平台实现一句话：macOS 用内建 Seatbelt 框架；Linux/WSL2 依赖 bubblewrap（取 PATH 上第一个 `bwrap`，否则回退到捆绑 helper）；Windows 在 PowerShell 用原生沙箱、WSL2 下用 Linux 实现。
+
+本课目录下的 `config.toml` 把本课全部键放进一份可复制的文件：两条自建服务器（stdio + Streamable HTTP）、OAuth 服务器、插件 MCP 控制、审批与沙箱、项目信任。
+
+## 最佳实践
+
+- **密钥只放环境变量。** `bearer_token_env_var`、`env_http_headers`、`env_vars` 都指向变量名而不是值；config.toml 会被备份、同步与分享，令牌写进正文就是泄漏。
+- **非交互与交互分开。** CI / 脚本用 `approval_policy = "never"` 配明确的 `sandbox_mode`；交互保持 `"on-request"`，越界动作由人审。
+- **先不信任，后升级。** 陌生目录用 `trust_level = "untrusted"`（跳过项目层）或 `sandbox_mode = "read-only"` 起步；确认代码可信后再信任，让项目级 MCP 配置进场。
+- **慢服务器显式声明。** 启动超过 10 秒的服务器调高 `startup_timeout_sec`；关键链路的服务器加 `required = true`，坏掉就失败而不是静默缺工具。
+- **granular 按类放行。** 默认自动拒绝、只把需要交互的类别设 `true`（如 `skill_approval`、`mcp_elicitations`），比全量放开提示更可控。
+- **插件 MCP 只调策略。** transport 与服务器实现在插件作者手里；发现插件服务器行为不当时，先在 `plugins."<插件>@<市场>".mcp_servers.<服务器>` 里收审批、裁工具，而不是改服务器。
+
+## 常见问题
+
+- 服务器写进了配置但连不上，或启动报超时
+  先看启动超时：慢启动服务器把 `startup_timeout_sec` 调高（默认只有 10 秒）。确认 `command` 在本机可直接执行、依赖已安装；会话内 `/mcp` 看连接状态。`required = true` 的服务器未就绪会让整个启动失败——不是强依赖就去掉它。
+- 服务器进程读不到需要的环境变量
+  分清两条通路：`env` 是注入新值，`env_vars` 是按名转发本机已有变量的白名单；`env_vars` 里写的变量必须已存在于启动 Codex 的环境中。
+- 项目里写了 `.codex/config.toml` 却完全没生效
+  项目未被信任：不受信项目跳过整个项目级 `.codex/` 层（config、hooks、rules）。在用户级 `[projects."<路径>"]` 设 `trust_level = "trusted"`；若该键本身属于项目级禁键（provider / 通知 / 遥测类），移到用户级。
+- 配置了 `approval_policy = "untrusted"` 后客户端启动异常
+  该取值已退役，旧值可能阻止启动。迁移为 `sandbox_mode = "read-only"` + `approval_policy = "on-request"`，或改用 `[projects."<路径>"] trust_level = "untrusted"`。
+- `workspace-write` 下代理无法联网
+  `network_access` 未开启时沙箱内不能出站联网：需要直连就设 `sandbox_workspace_write.network_access = true`；保持关闭则让代理通过审批机制申请网络访问。
+- MCP 工具每次调用都弹审批
+  服务器级 `default_tools_approval_mode` 调整（如 `writes`：只审未标注 read-only 的工具）；`tools.<tool>.approval_mode` 可对个别工具收放。注意 destructive 注解的工具无论如何都会审批（read 注解优先）——这不是配置能绕过的。
+- OAuth 登录打不开浏览器，或需要固定 scope
+  `codex mcp login <name> --no-browser`：把打印的 URL 在别处打开，把完整回调 URL 粘回终端；`--scopes read,write` 覆盖 scope；自建授权服务器时用 `--oauth-client-registration cimd|dcr` 指定注册方式（默认 auto）。
+
+## 总结回顾
+
+摘要：
+
+config.toml 分用户级（`~/.codex/config.toml`）与项目级（`.codex/config.toml`）两层：项目层只在受信任项目加载并覆盖用户级与受管默认，且不能覆盖 provider / 通知 / 遥测类机器级键；profile 文件（`$CODEX_HOME/<name>.config.toml`）用 `--profile` 切换；`[projects]` 的 `trust_level` 决定项目层去留，不受信项目跳过项目级 config、hooks 与 rules。MCP 服务器在 `[mcp_servers.<名字>]` 下按传输二选一接入：stdio 必填 `command`（`env` 注入值、`env_vars` 按名转发），Streamable HTTP 必填 `url`（`bearer_token_env_var` 与 `http_headers` / `env_http_headers` / `http_headers_helper` 三种请求头来源）；启停与就绪由 `enabled`、`required`、`startup_timeout_sec`（默认 10）、`tool_timeout_sec`（默认 60）、`startup_readiness`（默认 `"connection"`）控制，顶层 `mcp_optional_startup_grace_ms`（默认 1000）让 optional 服务器不拖慢启动；工具用 `enabled_tools` / `disabled_tools` 过滤，用 `default_tools_approval_mode`（`auto` / `prompt` / `writes` / `approve`）与逐工具 `approval_mode` 控审批；OAuth 凭据由 `auth = "oauth"` / `"chatgpt"` 与 `[oauth]` 子表（`client_id` / `client_secret` / `callback_url` / `callback_port`）管理。命令面是 `codex mcp add / list / login`，会话内 `/mcp` 看连接状态。插件捆绑的 MCP 服务器 transport 不可改，用户只控 enabled、审批与工具过滤（`plugins."<插件>@<市场>".mcp_servers.<服务器>`）。审批侧 `approval_policy = "on-request"`（交互）或 `"never"`（非交互），granular 形式把五类提示（沙箱升级、execpolicy 规则、MCP elicitation、request_permissions、技能脚本）分别放行或自动拒绝，destructive 注解的 MCP 工具调用总是审批；沙箱侧 `sandbox_mode` 三档（`read-only` / `workspace-write` / `danger-full-access`），workspace-write 用 `[sandbox_workspace_write]` 扩可写根、开网络，可写根内 `.git` / `.agents` / `.codex` / `.aws` 只读。
+
+一句话：
+
+> config.toml 是 Codex 的唯一配置面——MCP 在这里接入、插件策略在这里收紧，而沙箱定技术边界、审批决定越过边界前要不要问你。
+
+知识要点：
+
+- config.toml 的用户级与项目级位置在哪？项目级哪些键被忽略？项目层何时才加载？
+- profile 文件怎么命名与选择？`trust_level` 的两个取值分别带来什么？
+- stdio 与 Streamable HTTP 条目的必填键是什么？`env` 与 `env_vars` 的区别？
+- `startup_timeout_sec`、`tool_timeout_sec`、`startup_readiness`、`mcp_optional_startup_grace_ms` 的默认值是多少？
+- `enabled_tools` 与 `disabled_tools` 如何配合？`default_tools_approval_mode` 支持哪些取值、哪个取值有官方语义？
+- HTTP 服务器有哪几种鉴权来源？凭据解析不到时 Codex 怎么连接？
+- 插件捆绑的 MCP 服务器能控什么、不能控什么？键格式是什么？
+- granular 审批的五个键各门控哪类提示？`approvals_reviewer` 的两个取值是什么？
+- `sandbox_mode` 三档各允许什么？workspace-write 下如何扩展可写根与出站网络？
+
+## 参考资料
+
+- [Extend with MCP — Codex 官方文档](https://learn.chatgpt.com/docs/extend/mcp)
+- [Configuration reference — Codex 官方文档](https://learn.chatgpt.com/docs/config-file/config-reference)
+- [Sandboxing — Codex 官方文档](https://learn.chatgpt.com/docs/sandboxing)
+- [Agent approvals & security — Codex 官方文档](https://learn.chatgpt.com/docs/agent-approvals-security)

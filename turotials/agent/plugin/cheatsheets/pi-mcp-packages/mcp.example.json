@@ -1,0 +1,26 @@
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]
+    },
+    "tools": {
+      "command": "uvx",
+      "args": ["tools-mcp"],
+      "cwd": "~/work/mcp",
+      "env": { "API_KEY": "${TOOLS_KEY}" },
+      "timeout": 120
+    },
+    "docs": {
+      "type": "streamable-http",
+      "url": "https://example.com/mcp",
+      "headers": { "Authorization": "Bearer ${DOCS_TOKEN}" },
+      "description": "文档检索服务器",
+      "exposure": "direct"
+    },
+    "lab": {
+      "url": "https://lab.example.com/mcp",
+      "enabled": false
+    }
+  }
+}

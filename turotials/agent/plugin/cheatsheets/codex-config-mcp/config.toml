@@ -1,0 +1,64 @@
+#:schema https://developers.openai.com/codex/config-schema.json
+#
+# Codex config.toml 范例 —— 对应课程《Codex 配置与 MCP》
+# 用户级位置：~/.codex/config.toml；项目级：<项目根>/.codex/config.toml（仅受信任项目加载）
+# 注意：顶层键必须写在任何 [表] 头之前。
+
+# ---------- 顶层：审批与沙箱 ----------
+approval_policy = "on-request"          # 交互运行；非交互用 "never"；"untrusted" 已退役
+sandbox_mode = "workspace-write"        # read-only | workspace-write | danger-full-access
+mcp_optional_startup_grace_ms = 1000    # 默认 1000；设 0 等满各 optional 服务器自己的 startup_timeout_sec
+
+[sandbox_workspace_write]
+network_access = false                  # true 放开沙箱内出站网络
+writable_roots = ["~/shared-libs"]      # 追加可写根；.git/.agents/.codex/.aws 仍只读
+
+# ---------- MCP：stdio 服务器 ----------
+# 必填 command；其余可选。env 注入新值，env_vars 按名转发本机已有变量。
+[mcp_servers.context7]
+command = "npx"
+args = ["-y", "@upstash/context7-mcp"]
+env_vars = ["HTTP_PROXY"]
+startup_timeout_sec = 30                # 默认 10；慢启动服务器调高
+tool_timeout_sec = 120                  # 默认 60
+
+[mcp_servers.context7.env]              # 也可写成内联表 env = { KEY = "val" }
+DISABLE_VERSION_HEADER = "1"
+
+# ---------- MCP：Streamable HTTP 服务器 ----------
+# 必填 url；令牌走环境变量，不写进本文件。
+[mcp_servers.figma]
+url = "https://mcp.figma.com/mcp"
+bearer_token_env_var = "FIGMA_OAUTH_TOKEN"
+http_headers = { "X-Figma-Region" = "us-east-1" }
+# env_http_headers = { "X-Team" = "MY_TEAM_ENV_VAR" }   # 请求头值取自环境变量
+# http_headers_helper = "/usr/local/bin/figma-headers"  # 打印 JSON 请求头的本地命令；仅限本地 HTTP
+enabled_tools = ["get_code", "get_metadata"]            # 白名单
+default_tools_approval_mode = "writes"                  # auto | prompt | writes | approve
+
+[mcp_servers.figma.tools.delete_branch]                 # 逐工具覆盖
+approval_mode = "approve"
+output_token_limit = 4000               # 单工具输出预算（20% 序列化余量之前）
+
+# ---------- MCP：OAuth 服务器 ----------
+[mcp_servers.linear]
+url = "https://mcp.linear.app/mcp"
+scopes = ["read", "write"]              # 也可登录时 --scopes read,write 覆盖
+
+[mcp_servers.linear.oauth]
+client_id = "my-client-id"              # client_secret / callback_url / callback_port 可选
+
+# ---------- 插件捆绑的 MCP 服务器 ----------
+# transport 由插件清单（mcp.json）决定，用户配置只控状态与审批策略；键格式 插件名@市场名
+[plugins."sample@test".mcp_servers.sample]
+enabled = true
+default_tools_approval_mode = "prompt"
+enabled_tools = ["read", "search"]
+
+[plugins."sample@test".mcp_servers.sample.tools.search]
+approval_mode = "approve"
+
+# ---------- 项目信任 ----------
+# 不受信项目跳过项目级 .codex/ 层（config、hooks、rules）
+[projects."/Users/me/work/legacy-app"]
+trust_level = "untrusted"

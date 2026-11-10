@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run lint)",
+      "Bash(npm run test *)",
+      "Edit(/src/**/*.ts)",
+      "WebFetch(domain:docs.example.com)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "mcp__puppeteer__puppeteer_navigate"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Agent(Explore)"
+    ],
+    "defaultMode": "acceptEdits",
+    "additionalDirectories": ["../shared-lib"]
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "anthropic/claude-sonnet-4-5",
+  "default_agent": "build",
+  "instructions": ["docs/conventions.md", ".cursor/rules/*.md"],
+  "permissions": [
+    { "action": "shell", "resource": "git push *", "effect": "ask" }
+  ],
+  "mcp": {
+    "timeout": { "execution": 60000 },
+    "servers": {
+      "context7": {
+        "type": "local",
+        "command": ["npx", "-y", "@upstash/context7-mcp"]
+      },
+      "filesystem": {
+        "type": "local",
+        "command": ["npx", "-y", "@modelcontextprotocol/server-filesystem", "./docs"],
+        "environment": { "NODE_ENV": "production" },
+        "cwd": "."
+      },
+      "acme-apikey": {
+        "type": "remote",
+        "url": "https://mcp.example.com/mcp",
+        "oauth": false,
+        "headers": { "Authorization": "Bearer {env:ACME_MCP_TOKEN}" }
+      },
+      "acme-staging": {
+        "type": "remote",
+        "url": "https://mcp-staging.example.com/mcp",
+        "disabled": true
+      }
+    }
+  },
+  "watcher": { "ignore": ["dist/**", "coverage/**"] },
+  "tool_output": { "max_lines": 2000, "max_bytes": 51200 },
+  "skills": ["./team-skills"]
+}

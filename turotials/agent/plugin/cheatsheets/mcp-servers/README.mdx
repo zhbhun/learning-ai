@@ -1,0 +1,240 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="mcp-servers" title="可移植核心构件/接入 MCP" name="Docs" />
+
+# 接入 MCP
+
+`mcp.json` 是插件向客户端声明 MCP 服务器的可移植入口，放在插件根目录：客户端通过 `plugin.json` 校验后发现它，把其中声明的每台服务器接入自己的 MCP 能力。顶层只有 `$schema` 与 `mcpServers` 两个键；`mcpServers` 是"服务器名 → 条目"的映射，每个条目按 `type` 闭合校验为 `stdio`、`streamable-http`、`sse` 三种变体之一。读完本课，你应能写出一份同时覆盖本地与远程的 `mcp.json`，说出 `${PLUGIN_ROOT}` / `${PLUGIN_DATA}` 两个占位符只在哪些字段展开，并判断一处错误会让整个插件的 MCP 禁用、还是只跳过单个条目。
+
+本课只讲标准 `mcp.json` 本身：各客户端自己的 MCP 配置文件（Codex 的 config.toml、Claude Code 的 `.mcp.json` 等）分别由阶段 3–6 的对应课程承载；MCP 协议语义不在这里展开，需要时查阅 MCP 规范（见参考资料）。
+
+三种传输一张表看清字段与场景，可作全课回查入口：
+
+| `type` | 必填字段 | 可选字段 | 典型场景 | 关键限制 |
+| --- | --- | --- | --- | --- |
+| `stdio` | `type`、`command` | `args`、`env`、`cwd` | 本地进程：插件自带可执行文件，或 `npx` 启动的本地 server | `command` 是单个可执行 token，不做占位符展开；`cwd` 省略时默认插件根 |
+| `streamable-http` | `type`、`url` | `headers` | 远程服务：当前推荐的远程传输 | 非 loopback 必须 HTTPS；`headers` 是明文包数据，禁止密钥 |
+| `sse` | `type`、`url` | `headers` | 对接旧式远程 server | MCP 2024-11-05 的 HTTP+SSE 传输，已弃用；客户端支持可选 |
+
+## 快速上手
+
+下面这份 `mcp.json` 同时声明一台本地 stdio 服务器和一台远程 streamable-http 服务器。本页同目录的 `mcp.json` 就是这份内容，可直接作为新插件的起点：
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "filesystem-tools": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "${PLUGIN_DATA}/workspace"],
+      "env": { "NODE_ENV": "production" },
+      "cwd": "${PLUGIN_ROOT}"
+    },
+    "deploy-api": {
+      "type": "streamable-http",
+      "url": "https://deploy.example.com/mcp",
+      "headers": { "X-Tenant": "public-tenant" }
+    }
+  }
+}
+```
+
+三个要点：
+
+- 文件名固定为 `mcp.json`，放在插件根目录，与 `plugin.json` 同级；
+- `$schema` 必须精确为 1.0.0 的 schema 地址，且版本与 `plugin.json` 一致；
+- 两种传输的条目可以共存于同一个 `mcpServers` 映射，客户端逐条目独立接入。
+
+`args` 里的 `${PLUGIN_DATA}` 会在启动前被客户端替换为该插件的数据目录——展开规则见「占位符与数据目录」。
+
+## 位置与顶层结构
+
+`mcp.json` 只认插件根目录这一个位置。没有这个文件不算错误——插件只是没有 MCP 服务器；文件存在但不是常规文件（如它是一个目录）时，MCP 组件按无效处理，其他组件照常加载。
+
+顶层是封闭的：必须是一个 JSON 对象，包含 `$schema` 与 `mcpServers` 两个必填键，**不允许出现任何其他顶层字段**。没有"报告并忽略"的豁免路径——这一点与 `plugin.json` 相反：
+
+| | `plugin.json` | `mcp.json` |
+| --- | --- | --- |
+| 未知顶层字段 | 非致命：报告并忽略 | 无豁免：整个文件的 MCP 配置失效 |
+| `$schema` 版本不受支持 / 与对方不一致 | 致命：拒绝整个插件 | 仅禁用该插件的 MCP，其他组件照常加载 |
+
+逐键的规则：
+
+- `$schema`：必须精确为 `https://agent-plugins.org/schemas/1.0.0/mcp.schema.json`；它的版本必须与 `plugin.json` 的 schema 版本一致，不一致时只有该插件的 MCP 配置失效，skills、extensions 等其他组件不受影响。
+- `mcpServers`：对象，键是服务器名——规范对键没有字符集、长度或唯一性约束，键就是客户端标识和报告这台服务器时用的名字；值必须恰好匹配三种闭合变体之一。闭合校验逐条目生效：出现未知字段、未知 `type` 值，或写入了属于其他变体的字段，都会使该条目无效。
+
+## stdio 传输
+
+`stdio` 是本地进程传输：客户端把 `command` 作为子进程启动，通过标准输入输出与它通信。插件自带本地工具、或用 `npx` 启动 npm 上的 server 时用它。
+
+### command
+
+`command` 必须是**单个可执行 token，不是 shell 命令字符串**，且只有两种合法形态：裸名，或 `./` 开头的插件相对路径。
+
+- 裸名由客户端按平台可执行搜索规则解析；配置的 `PATH` 是否参与解析由客户端自行定义，不可依赖——所以插件自带的可执行文件必须用 `./` 相对路径；
+- `./` 开头的路径按插件根解析；
+- `command` 不做占位符展开，写 `${PLUGIN_ROOT}/bin/validator` 无效，应写 `./bin/validator`；
+- Windows 上对 `.bat` / `.cmd` 这类文件，客户端可以借助平台命令解释器执行，但 `command` 仍保持一个 token，`args` 单独传递。
+
+| 写法 | 判定 | 原因 |
+| --- | --- | --- |
+| `"command": "npx"` | 合法 | 裸名，按平台可执行搜索规则解析 |
+| `"command": "./bin/validator"` | 合法 | `./` 开头，按插件根解析 |
+| `"command": "npx -y pkg"` | 无效 | 两个 token，不是单个可执行 token |
+| `"command": "${PLUGIN_ROOT}/bin/validator"` | 无效 | 既非裸名也非 `./` 形态；`command` 不做占位符展开 |
+| `"command": "sh -c '...'"` | 无效 | 这是 shell 命令串，不是可执行 token |
+
+### args
+
+字符串数组，逐个作为参数传给子进程。每个字符串元素都做占位符展开（规则见「占位符与数据目录」），这是把插件根路径、数据目录传给 server 的主要通道。
+
+### env
+
+字符串到字符串的映射。条目按平台环境变量语义覆盖基础环境中的同名变量，随后客户端注入 `PLUGIN_ROOT` 与 `PLUGIN_DATA` 两个保留变量。两条硬边界：
+
+- 键不得为 `PLUGIN_ROOT` 或 `PLUGIN_DATA`——出现任一键，该条目整体无效；
+- 值做占位符展开，键不做。
+
+### cwd
+
+子进程的工作目录。省略时默认插件根。显式值只有三种合法形态（对应 schema 的正则约束）：
+
+- `./` 开头的插件相对路径，如 `./tools`；
+- `${PLUGIN_ROOT}` 本身或 `${PLUGIN_ROOT}/` 开头；
+- `${PLUGIN_DATA}` 本身或 `${PLUGIN_DATA}/` 开头。
+
+先展开占位符、再解析路径：解析结果必须留在对应目录内。`../` 之类的相对跳转或任何解析后越界，都会使该条目无效——形态合法但越界同样无效，例如 `../shared` 与 `${PLUGIN_ROOT}/../other`。
+
+## streamable-http 传输
+
+`streamable-http` 是远程传输：客户端把 `url` 当作 MCP 服务端点，通过 HTTP 请求通信。它是当前推荐的远程传输，新的远程服务器一律用它。
+
+### url
+
+- 必须是绝对 HTTP 或 HTTPS URL，不得包含用户信息（userinfo）与 fragment；
+- 非 loopback 端点必须用 HTTPS；只有 host 恰为 `localhost` 或 loopback IP 字面量时才允许 HTTP；
+- 不做占位符与环境变量展开，写什么连什么。
+
+### headers
+
+随请求发送的 HTTP 头，字符串到字符串的映射。规则有四条：
+
+- 名字与值必须是合法的 HTTP 头字段；名字大小写不敏感，同一头以不同大小写出现两次，该条目无效；
+- 值是字面值，随包分发、人人可见——**禁止嵌入凭据或密钥**；
+- 不做占位符与环境变量展开；
+- 客户端为实现 HTTP、MCP 或授权而生成的头，优先于同名（大小写不敏感）的配置头；客户端也不得因重定向或旧式 SSE 事件端点把配置头转发到不同源，除非用户明确授权。
+
+### 认证边界
+
+1.0.0 没有 OAuth 配置或可移植凭据引用字段，认证由客户端管理。因此认证失败属于这台服务器的连接失败（只影响该条目），而不是插件配置无效。
+
+## sse 传输
+
+`sse` 指向 MCP 2024-11-05 规范定义的 HTTP+SSE 传输，**已弃用**；它不指 Streamable HTTP 内部使用的 SSE 响应流。`url` 与 `headers` 的规则与 `streamable-http` 完全相同，认证边界同样适用。
+
+差别在支持面：规范只要求客户端支持 `stdio`、`streamable-http` 之一，`sse` 支持是可选的——同一份 `mcp.json` 里的 `sse` 条目，在不同客户端可能被直接跳过。新插件不要用 `sse` 声明服务器，它只用于对接尚未迁移到 Streamable HTTP 的旧服务。
+
+## 占位符与数据目录
+
+客户端向每个 stdio 子进程提供两个保留环境变量，也是 `mcp.json` 仅有的两个占位符：
+
+- `PLUGIN_ROOT`：文件系统解析后的插件根绝对路径；
+- `PLUGIN_DATA`：客户端管理的持久数据目录绝对路径，专属该已安装插件实例。客户端必须在启动子进程前创建它、保持可写，并在插件更新时保留其内容；具体位置由客户端选择。
+
+展开是**单次、非递归的文本替换**：对每个精确出现的占位符整体替换一次，替换引入的文本不再被扫描；无法识别的占位符样式文本保持字面，客户端也不做任何其他环境变量展开。
+
+能用在哪、不能用在哪：
+
+| 位置 | 展开？ | 说明 |
+| --- | --- | --- |
+| `args` 每个字符串元素 | 是 | 传路径给 server 的主要通道 |
+| `env` 的值 | 是 | 键不展开 |
+| `cwd` | 是 | 展开后才做路径解析与越界判断 |
+| `command` | 否 | 保持单个 token，用 `./` 形态表达插件内路径 |
+| `env` 的键 | 否 | |
+| `url` | 否 | 远程 URL 写死字面值 |
+| `headers` 名与值 | 否 | |
+
+插件不能覆盖保留变量：`env` 里出现 `PLUGIN_ROOT` 或 `PLUGIN_DATA` 键即条目无效，客户端强制注入这两个变量。
+
+## 客户端支持基线
+
+支持 Agent Plugins MCP 的客户端**必须至少支持 `stdio` 与 `streamable-http` 之一**，推荐两者都支持；`sse` 支持可选。客户端必须用 `type` 声明的传输做首次连接尝试，规范不定义回退行为——声明 `sse` 的条目在不支持它的客户端上会被跳过，而不是降级到其他传输。
+
+## 失败边界
+
+失败隔离分两层，影响范围是本课最重要的判断：
+
+| 失败层级 | 触发条件 | 客户端行为 |
+| --- | --- | --- |
+| 文件层 | 不是合法 JSON、顶层不是对象、缺少 `$schema` 或 `mcpServers`、出现其他顶层字段、`$schema` 不受支持或与 `plugin.json` 不一致 | 禁用该插件的全部 MCP；skills、extensions 等其他组件照常加载 |
+| 条目层 | 条目违反闭合变体（未知字段、未知 `type`、跨变体字段）、`cwd` 非法或越界、`env` 含保留变量键、客户端不支持该传输、服务器启动 / 连接 / 认证 / 握手失败 | 仅跳过该条目；其余服务器照常接入；客户端应报告失败 |
+
+```mermaid
+flowchart TD
+    A["客户端读取 mcp.json"] --> B{"文件存在且是常规文件？"}
+    B -- "不存在" --> Z["没有 MCP 服务器，不算错误"]
+    B -- "存在但非常规文件" --> X["禁用该插件的全部 MCP<br/>其他组件照常加载"]
+    B -- "存在" --> C{"顶层校验通过？<br/>合法 JSON、$schema 正确一致、无多余顶层字段"}
+    C -- "否" --> X
+    C -- "是" --> D{"逐条目校验：闭合变体、<br/>cwd 合法不越界、env 无保留键"}
+    D -- "条目无效或不支持该传输" --> S["跳过该条目，其余照常"]
+    D -- "条目合法" --> E{"按声明的传输连接"}
+    E -- "启动 / 连接 / 认证 / 握手失败" --> S
+    E -- "成功" --> G["该服务器可用"]
+```
+
+每一类失败——MCP 配置整体失效、单条目无效、传输不支持、连接失败——客户端都应报告；排查时先看报告落在哪一层，再定位到对应字段。
+
+## 最佳实践
+
+- 插件自带可执行文件时，`command` 必须写 `./` 开头的插件相对路径：`PATH` 是否参与裸名解析由客户端自定，依赖它不可移植。
+- 新的远程服务器一律用 `streamable-http`；`sse` 只留给尚未迁移的旧服务，并接受部分客户端直接跳过它。
+- 认证与密钥不进 `mcp.json`：`headers` 是随包分发的明文数据，1.0.0 也没有 OAuth 或凭据引用字段，认证交给客户端管理。
+- 子进程要写文件就用 `${PLUGIN_DATA}`：它跨插件更新保留；`${PLUGIN_ROOT}` 随插件更新整体替换，只当只读输入用。
+- 需要 shell 逻辑（管道、`&&`、变量求值）时，不要试图塞进 `command`——放进插件自带的脚本文件，用 `./scripts/run.sh` 这类 `command` 启动。
+
+## 常见问题
+
+- 配置了的服务器在客户端里没出现
+  先分三层定位：`$schema` 或顶层结构有问题，整个插件的 MCP 被禁用；单条目字段非法（未知字段、跨变体字段、`cwd` 越界、`env` 含保留变量键）或客户端不支持该传输，只有该条目被跳过；条目合法但启动 / 连接 / 握手失败，同样只影响该条目。客户端应报告这些失败，先看报告确定层级，再回到对应字段。
+
+- `command` 写成 `"npx -y @modelcontextprotocol/server-filesystem /tmp"` 一整串
+  拆开：`command` 只放 `"npx"`，其余全部移入 `args` 数组。`command` 必须是单个可执行 token，不是 shell 命令字符串。
+
+- 在 `command`、`url` 或 `headers` 里写 `${PLUGIN_ROOT}` 发现原样传给进程
+  这是设计如此：占位符只在 `args` 每个字符串元素、`env` 值和 `cwd` 里展开。插件内路径在 `command` 里改用 `./` 形态；远程 URL 与请求头写死字面值。
+
+- 在 `env` 里设置 `PLUGIN_ROOT` 或 `PLUGIN_DATA` 想改变目录位置
+  删掉这两个键。它们由客户端强制注入，插件不能覆盖；`env` 里出现任一键会使该条目整体无效。
+
+- 远程服务器用 `http://` 指向公网地址
+  改为 HTTPS。只有 host 恰为 `localhost` 或 loopback IP 字面量时才允许 HTTP，否则条目无效。
+
+## 总结回顾
+
+摘要：
+
+`mcp.json` 放在插件根目录，顶层封闭为 `$schema` 与 `mcpServers` 两个键，任何顶层违规都使该插件的 MCP 配置整体失效——这与 `plugin.json` 对未知顶层字段"报告并忽略"的处理不同。`mcpServers` 的每个条目按 `type` 闭合校验：`stdio` 用单个可执行 token 的 `command` 启动本地子进程；`streamable-http` 用绝对 HTTPS URL 连接当前推荐的远程传输；`sse` 指向已弃用的 MCP 2024-11-05 HTTP+SSE 传输，客户端支持可选。`${PLUGIN_ROOT}` 与 `${PLUGIN_DATA}` 两个占位符只在 `args` 字符串元素、`env` 值和 `cwd` 里做单次非递归展开，`command`、`env` 键、URL 与请求头一律保持字面。失败隔离分两层：文件层失效禁用整个插件的 MCP，条目层失效只跳过该服务器，客户端应报告每一处失败。
+
+一句话：
+
+> 条目按 `type` 闭合校验、占位符只进 `args` / `env` 值 / `cwd`、失败只隔离到最小范围——这三条决定了一份 `mcp.json` 怎么写、错在哪一层。
+
+知识要点：
+
+- `mcp.json` 放在哪？顶层允许哪些键？与 `plugin.json` 对未知顶层字段的处理有何不同？
+- 三种传输各有哪些必填与可选字段？分别适合什么场景？
+- `command` 的两种合法形态是什么？为什么插件自带的二进制必须用 `./` 相对路径？
+- `cwd` 省略时的默认值是什么？哪三种形态合法？"形态合法但解析后越界"会怎样？
+- `${PLUGIN_ROOT}` / `${PLUGIN_DATA}` 分别代表什么？在哪些字段展开、哪些字段必须保持字面？
+- 客户端至少必须支持哪种传输？条目使用了不支持的传输会怎样？
+- 文件层与条目层失败分别影响什么范围？
+
+## 参考资料
+
+- [插件作者指南：MCP 服务器](https://agent-plugins.org/plugin-authors/mcp-servers.md)
+- [Agent Plugins v1.0.0 规范文本（MCP、占位符与加载章节）](https://agent-plugins.org/specification.md)
+- [mcp.json JSON Schema（1.0.0）](https://agent-plugins.org/schemas/1.0.0/mcp.schema.json)
+- [MCP 规范（协议与传输语义，含 2024-11-05 版 HTTP+SSE）](https://modelcontextprotocol.io/specification)

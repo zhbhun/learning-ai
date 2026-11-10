@@ -1,0 +1,358 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="claude-plugins" title="Claude Code 客户端/Claude Code 插件与市场" name="Docs" />
+
+# Claude Code 插件与市场
+
+Claude Code 的插件体系是自有的一套，没有采用 agent-plugins.org 标准（官方文档通篇无提及）：清单放在 `.claude-plugin/plugin.json` 子目录而非包根，字段是自有的组件键体系（`userConfig`、`dependencies`、`mcpServers` 等），分发与安装走 `.claude-plugin/marketplace.json` 加 `/plugin` 与 `claude plugin` 命令族。但 skills 层与开放标准互通：插件内 `skills/<name>/SKILL.md` 遵循 Agent Skills 规范（agentskills.io），标准技能可以直接进插件；Codex 桌面端还会兼容读取 `.claude-plugin/marketplace.json`，同一仓库可同时服务两端（见 [3.2 Codex 插件与市场](?path=/docs/codex-plugins--docs)）。本课讲三条主线：插件结构（清单字段、组件键与调用名）、市场清单（条目与 source）、安装体系（面板、命令族与作用域）。技能编写见 [4.1 Claude Code Skills](?path=/docs/claude-skills--docs)，hooks 事件协议见 [4.3 Hooks 与子代理](?path=/docs/claude-hooks-subagents--docs)，MCP 服务器配置见 [4.4 MCP 与 settings](?path=/docs/claude-mcp-settings--docs)。
+
+插件从市场到生效的完整链条：
+
+```mermaid
+flowchart LR
+  M["marketplace.json<br/>市场清单：name + owner + plugins[]"] --> A["marketplace add<br/>注册市场"]
+  A --> I["/plugin install<br/>或 claude plugin install"]
+  I --> E["enabledPlugins<br/>user / project / local"]
+  E --> S["新会话或 /reload-plugins<br/>组件进入会话"]
+```
+
+市场清单条目用 `source` 指向插件本体，七类来源如下（逐项说明见「市场清单 marketplace.json」）：
+
+| source 类型 | 写法 | 说明 |
+| --- | --- | --- |
+| 相对路径 | `"./plugins/release-notes"` | 指向市场仓库内目录；`..` 拒绝 |
+| github | `{source, repo, ref, sha}` | 整个 GitHub 仓库为一个插件 |
+| url | `{source, url, ref, sha}` | Git URL；与市场来源的直链 url 同名不同义 |
+| git-subdir | `{source, url, path, ref, sha}` | 仓库内子目录 |
+| npm | `{source, package, version, registry}` | npm 拉取，安装脚本永不执行 |
+| archive | `{source, url, sha256}` | HTTPS 压缩包加内容哈希 |
+| command | `{source, command, timeout, mode}` | 命令输出一个绝对路径 |
+
+## 快速上手
+
+三步跑通"注册官方市场 → 安装 → 生效"：
+
+1. 交互会话里输入 `/plugin`（或 `/plugins`）：官方市场 `claude-plugins-official` 在首次启动交互会话时已自动添加，Discover 标签直接列出它的插件。选中一个，在详情页确认将添加的组件并选作用域，回车安装。
+
+2. 或者用 shell 命令：
+
+```bash
+claude plugin install commit-commands@claude-plugins-official
+```
+
+3. 验证：会话内 `/reload-plugins`（或开一个新会话），再跑 `claude plugin list`，应看到 Version / Scope / Status 三列。
+
+本地开发的最小闭环只有一步：`claude --plugin-dir ./my-plugin` 免安装加载本地目录，见「开发调试」。
+
+## 插件结构 plugin.json
+
+一份插件是一个目录；清单是其中唯一的"点名"文件，位于插件根下的 `.claude-plugin/plugin.json`，其余所有组件文件都放插件根、不进 `.claude-plugin/`。清单本身可选：缺省时按约定目录布局加载，插件名取市场条目或目录名。清单最核心的作用是用 `name` 给所有组件加命名空间前缀，避免与用户自有组件冲突。
+
+### 清单字段
+
+只有 `name` 必填（kebab-case；以 `claude-`、`anthropic-` 等保留前缀命名会报错）。字段一览：
+
+| 字段 | 类型与默认 | 说明 |
+| --- | --- | --- |
+| `name` | string，必填 | kebab-case；组件调用名的命名空间前缀 |
+| `displayName` | string | 界面显示名，可含空格；不参与命名空间 |
+| `version` | string | 不做 semver 校验 |
+| `description` | string | 一句话说明 |
+| `author` | object | `name` 必填；`email`、`url` 可选 |
+| `homepage` | string | 必须能解析为 URL，否则插件加载失败 |
+| `repository` / `license` / `keywords` | string / SPDX / string[] | 描述性字段；license 用 SPDX 标识（如 `MIT`） |
+| `metadata` | object | 自由元数据，Claude Code 不读取 |
+| `defaultEnabled` | boolean，默认 true | 安装后是否默认启用；市场条目可覆盖 |
+| `dependencies` | string[] 或 object[] | `"name"`、`"name@marketplace"` 或 `{name, marketplace, version}` |
+| `settings` | object | 只有 `agent` 与 `subagentStatusLine` 生效，其余丢弃 |
+| `userConfig` | object | 安装时向用户询问的配置，见下文 |
+| `types` | 路径 | `.d.ts`，供 mod 的 `$` 状态使用 |
+| `icon` 等五个 URL 字段 | string | `icon`、`documentationUrl`、`supportUrl`、`privacyPolicyUrl`、`termsOfServiceUrl`，仅用于目录展示，加载时忽略 |
+
+三条校验边界：
+
+- 未知顶层字段在加载时被剥离，`claude plugin validate` 会给出警告；
+- 但严格对象（`userConfig`、`channels` 条目、`lspServers`、`monitors`）内部的未知键会让插件加载失败；
+- `$schema` 只供编辑器补全，加载时忽略。
+
+本课目录下的 `plugin.json` 是一份覆盖元数据字段、`dependencies` 与 `userConfig` 的示例。
+
+### 组件键：叠加、替换还是合并
+
+清单里可以显式声明组件路径（组件键）。三类行为是本课最容易踩的判断：
+
+| 行为 | 组件键 | 效果 |
+| --- | --- | --- |
+| 叠加 | `skills` | 在默认 `skills/` 扫描之外追加目录；`"."` 指向插件根 |
+| 替换 | `commands`、`agents`、`outputStyles`、`workflows`、`experimental.themes` | 声明后默认目录扫描被忽略，日志给出 Default 目录 folder is ignored 警告 |
+| 合并 | `hooks`、`mcpServers`、`lspServers` | 与默认文件（`hooks/hooks.json`、`.mcp.json`、`.lsp.json`）并存；`mcpServers` 清单条目取代同名 `.mcp.json` 条目 |
+
+示例（声明组件键的最小清单）：
+
+```json
+{
+  "name": "my-plugin",
+  "skills": ["./skill-packs"],
+  "commands": "./commands-v2",
+  "hooks": "./hooks/hooks.json",
+  "mcpServers": {
+    "db": { "command": "${CLAUDE_PLUGIN_ROOT}/bin/db-server" }
+  }
+}
+```
+
+- `skills` 追加 `skill-packs/`，默认 `skills/` 照常扫描；
+- `commands` 指向 `commands-v2/`，默认 `commands/` 不再扫描；
+- `hooks`、`mcpServers` 与默认文件合并，同名条目按后加载者覆盖。
+
+补充：hooks 文件需要顶层 `"hooks"` 键包裹（与 settings.json 的 hooks 同形）；`mcpServers` 还接受 `.mcpb`/`.dxt` bundle 路径或 URL；`experimental.monitors` 替代 `monitors/monitors.json`，`experimental.evals` 指定评测目录（数组只取首项）。
+
+### 路径规则与 userConfig
+
+两条硬规则：
+
+1. 每个组件路径相对插件根，必须以 `./` 开头——裸路径（如 `commands/foo.md`）校验失败。例外：`skills` 接受 `"."` 与 `"./"`，`mcpServers` 接受 `https://` bundle URL。
+2. 路径必须解析在插件根内：`..` 触发路径逃逸错误；路径必须存在，否则不加载。
+
+`userConfig` 在安装时向用户逐项询问（shell 安装用 `--config KEY=VALUE` 预填）。键名为字母、数字、下划线（不以数字开头），每项：
+
+| 项 | 说明 |
+| --- | --- |
+| `type` | 必填：`string` / `number` / `boolean` / `directory` / `file` |
+| `title` / `description` | 必填：提示文案 |
+| `required` / `default` | 可选：是否必填与默认值 |
+| `options` | 可选：固定选项（非 multiple、非 sensitive 的 string，v2.1.271+） |
+| `multiple` | 可选：多选 |
+| `sensitive` | 可选：遮蔽输入并存入安全凭据存储 |
+| `min` / `max` | 可选：数值范围 |
+
+取值引用：`${user_config.KEY}`（可出现在 MCP/LSP 配置、exec-form hook 参数、skill/agent 正文）或环境变量 `CLAUDE_PLUGIN_OPTION_<KEY>`。非敏感值保存在 settings.json 的 `pluginConfigs` 下；敏感值进安全存储。限制：shell-form hook 命令、monitor 命令与 MCP `headersHelper` 拒绝 `${user_config.*}`。
+
+### 环境变量
+
+| 变量 | 含义 |
+| --- | --- |
+| `${CLAUDE_PLUGIN_ROOT}` | 插件安装路径；更新会变，不要在里面写状态 |
+| `${CLAUDE_PLUGIN_DATA}` | 持久数据目录 `~/.claude/plugins/data/<id>/`，跨更新保留 |
+| `${CLAUDE_PROJECT_DIR}` | 项目根 |
+
+展开位置：hook 命令、MCP/LSP 配置字段、skill/command/agent 的 Markdown 正文；Bash 工具命令里不可用。shell-form 中用双引号把 `${CLAUDE_PLUGIN_ROOT}` 包住（展开出带空格的路径时避免拆词），exec-form 的 args 无需引号。Codex 运行 Claude 格式插件的 hooks 时会同时注入 `PLUGIN_ROOT` / `PLUGIN_DATA` 与这套 `CLAUDE_` 前缀变量（见 3.2）。
+
+## 组件目录与调用名
+
+组件按约定目录放置即可被发现；调用名一律带插件名前缀。总表（`my-plugin` 为例）：
+
+| 组件 | 默认目录 | 调用名 |
+| --- | --- | --- |
+| skill | `skills/<name>/SKILL.md` | `/my-plugin:<name>` |
+| command | `commands/<file>.md` | `/my-plugin:<file>` |
+| agent | `agents/<name>.md` | `@agent-my-plugin:<name>` |
+| hook | `hooks/hooks.json` | 按事件自动触发 |
+| MCP 服务器 | `.mcp.json` | `plugin:my-plugin:<server>` |
+| LSP 服务器 | `.lsp.json` | 按文件扩展名绑定 |
+| output style | `output-styles/<name>.md` | `/output-style my-plugin:<name>` |
+| theme | `themes/<slug>.json` | `/theme` 中按文件内 name 选择 |
+| workflow | `workflows/<name>.js` | `/my-plugin:<workflow>` |
+| monitor | `monitors/monitors.json` | 后台命令，输出作为通知 |
+| bin | `bin/<可执行文件>` | 加入 Bash 工具 PATH |
+| settings | `settings.json` | 默认设置 |
+
+### skills 与 commands
+
+- `skills/<name>/SKILL.md` → `/my-plugin:<name>`；frontmatter `name` 只替换最后一段，插件前缀保留。插件根直接放一个 `SKILL.md`（无 `skills/` 目录也无清单键）会作为一个技能加载。技能遵循 Agent Skills 规范，编写见 4.1 与 2.1。注意插件根的 `CLAUDE.md` 不会被加载——指令要写成技能。
+- `commands/<file>.md` → `/my-plugin:<file>`；子目录加段：`commands/db/migrate.md` → `/my-plugin:db:migrate`。commands 是遗留通道，官方已由 skills 取代；frontmatter 与 skills 相同。
+
+### agents
+
+- `agents/<name>.md` 一个文件一个子代理 → `@agent-my-plugin:<name>`，名字取 frontmatter `name` 或文件名。
+- 子目录加段：`agents/review/security.md` → `my-plugin:review:security`；frontmatter `name` 只替换文件名那一段。
+- 支持 `name`、`description`、`model`、`effort`、`maxTurns`、`tools`、`disallowedTools`、`skills`、`memory`、`background`、`color` 等；`permissionMode`、`hooks`、`mcpServers`、`initialPrompt` 被忽略——hooks 与 MCP 在插件层配置。子代理定义细节见 4.3。
+
+### hooks
+
+- `hooks/hooks.json`，顶层 `"hooks"` 键，形状与 settings.json 的 hooks 相同。
+- hooks 从会话加载起就按事件触发，不要求先用到插件的技能或命令。
+- hook 进程环境带 `${CLAUDE_PLUGIN_ROOT}`、`${CLAUDE_PLUGIN_DATA}` 与每个 userConfig 项的 `CLAUDE_PLUGIN_OPTION_<KEY>`。
+- MCP 工具 matcher 用全名 `mcp__plugin_<plugin>_<server>__<tool>`——只写服务器名的 matcher 永远不会触发。
+- 事件、退出码协议与匹配器细节见 4.3。
+
+### MCP 与 LSP
+
+- `.mcp.json`：`mcpServers` 映射（包装键可省略）。服务器名在 `/mcp` 里显示为 `plugin:my-plugin:<server>`；工具全名 `mcp__plugin_<plugin>_<server>__<tool>`。`${CLAUDE_PLUGIN_ROOT}` 在 `command`、`args`、`env` 中展开，`args` 中无需引号。服务器配置语法与三作用域 `.mcp.json` 见 4.4。
+- `.lsp.json`：直接 name 到 config 的映射（无包装）；每项必填 `command` 与 `extensionToLanguage`（扩展名以 `.` 开头）。一个扩展名只绑一个服务器，冲突时先注册者胜；日志发 stderr 不发 stdout。
+- 本地 stdio 服务器在 claude.ai 上不运行，远程请用 `https://`。
+
+### 输出样式、主题、bin 与杂项
+
+- `output-styles/<name>.md`（frontmatter `name`/`description`）→ `/output-style my-plugin:<name>`。
+- `themes/<slug>.json` → 在 `/theme` 中按文件内 `name` 选择；插件主题只读，编辑会另存用户副本。
+- `bin/` 下的可执行文件（`chmod +x`）在插件启用期间进入 Bash 工具的 PATH，且排在用户 PATH 之后——不能遮蔽 `git`、`ls` 等系统命令；claude.ai 与 Cowork 拒绝安装带顶层 `bin/` 的插件。
+- `workflows/<name>.js`（带 `meta` 块）→ `/my-plugin:<workflow>`。
+- `monitors/monitors.json`：`{name, command, description}` 数组；后台 shell 命令，输出作为通知进入会话；`-p` 非交互模式不启动；会话中途禁用插件不会停掉已运行的 monitor。
+- `channels`：清单数组，绑定到插件的某个 `mcpServers` 键，可带 per-channel `userConfig`。
+- `settings.json`：只有 `agent` 与 `subagentStatusLine` 生效；settings.json 优先于清单 `settings` 键，用户设置优先于插件默认，插件间冲突后加载者胜。
+
+## 市场清单 marketplace.json
+
+市场是一份目录而不是商店：`marketplace.json` 只登记"有哪些插件、从哪拉"，插件本体仍从 `source` 指向的位置获取。位置：`.claude-plugin/marketplace.json`；包含它的目录就是市场根，相对路径 source 从市场根解析（不是从 `.claude-plugin/` 解析）。清单放在其他位置时，用户需在 `extraKnownMarketplaces` 里用 `path` 声明。本课目录下的 `marketplace.json` 是覆盖相对路径、github、npm、git-subdir、archive 五类 source 的示例。
+
+### 条目字段与 plugin.json 的关系
+
+顶层必填三项：`name`（字母数字开头，可含 `.` `_` `-`，不含 `..`）、`owner`（`name` 必填，`email`、`url` 可选）、`plugins[]`；可选 `description`、`version`、`metadata`（含 `description`、`version`、`pluginRoot`）、`renames`，以及 `forceRemoveDeletedPlugins`、`allowCrossMarketplaceDependenciesOn` 两个高级开关（语义见官方参考）。
+
+条目必填 `name` + `source`；常用可选：
+
+| 字段 | 说明 |
+| --- | --- |
+| `description` / `displayName` / `category` / `tags` | 目录展示与检索 |
+| `version` | 条目版本；plugin.json 存在时以 plugin.json 为准 |
+| `strict` | 默认 true，见下 |
+| `defaultEnabled` | 默认 true |
+| `dependencies` | 依赖声明 |
+| `headers` / `headersHelper` | 私有来源的认证头 |
+| `metadata` / `relevance` | 条目元数据对象与相关性标记，细节见官方参考 |
+
+条目还能内联大多数 plugin.json 字段，分两种情况：
+
+- 插件没有 plugin.json：条目本身就是清单（可含 `mcpServers`、`lspServers`、`userConfig`、`channels`）。
+- 插件有 plugin.json：`strict: true`（默认）时条目的组件字段（`commands`、`agents`、`skills`、`hooks`、`outputStyles`、`themes`）追加进去，hook matcher 按事件替换；`strict: false` 又带组件字段是冲突，插件加载失败。
+
+展示字段（`displayName`、`description`、`author`、`homepage`、`repository`、`license`、`keywords`）条目值覆盖 plugin.json；安装前 plugin.json 的值只对相对路径条目可见。条目独立校验，一个坏条目不会拖垮整个市场；条目里的 hooks 必须是内联对象（文件路径能过校验但不会运行）。
+
+### 市场来源与声明位置
+
+`claude plugin marketplace add` 接受四类来源：
+
+| 来源 | 写法 |
+| --- | --- |
+| GitHub 缩写 | `owner/repo`，可加 `#ref` |
+| Git URL | `https://` 或 `git@host:path` 开头；裸主机名会被误读成 GitHub 缩写 |
+| 本地路径 | 必须 `./` 或 `../` 开头 |
+| 直链 | 指向 marketplace.json 的 HTTPS URL |
+
+- 缩写自动探测 SSH/HTTPS，可用 `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` 强制 HTTPS；私有市场用本机已有凭据克隆。
+- settings 里的市场 source 对象类型另有 `github`（`repo, ref, path, sparsePaths`）、`git`（`url, ref, path, sparsePaths`）、`file` / `directory`（`path`）、`url`（直链 JSON，`url, headers`）与内联 `settings`；npm 市场来源尚未实现。
+- 同名不同义：插件 source 的 `url` 指 Git 仓库，市场 source 的 `url` 指直链 JSON；`git-subdir`、`archive`、`command` 只能做插件来源，`git` 只能做市场来源。
+- `metadata.pluginRoot` 给相对来源一个基准目录，条目 source 可写裸名（如 `"release-notes"`）。
+
+### 保留名与命名规则
+
+市场名有强保留规则，防止冒充官方：
+
+- 官方与社区保留名单（`claude-plugins-official`、`claude-code-plugins`、`anthropic-marketplace` 等）仅允许来自 `github.com/anthropics/` 的 github/git 来源使用；
+- 冒充名（如 `official-claude-plugins`）与非 ASCII 名拒绝；尾点、连字符替字等变体拼写拒绝；
+- 内部保留名：`inline`、`builtin`、`skills-dir`、`synced`、`claude-plugin-test`，以及 `npm`、`pip`、`uv`、`cargo`、`github`、`gh`（任意大小写）；
+- `claudeai-` 前缀保留给 claude.ai 托管市场。
+
+插件 `name` 的保留前缀（`claude-`、`anthropic-`）同样报错，命名时一并避开。
+
+## 安装与作用域
+
+安装 = 登记 + 拉取：把插件写进对应 settings 文件的 `enabledPlugins`，再从来源拉取本体；生效 = 会话加载组件。三个作用域对应三份 settings 文件，优先级 local > project > user。
+
+### /plugin 会话内面板
+
+- **Discover**（裸跑 `/plugin` 的默认标签）：列出已注册市场的插件；输入搜索，回车进详情。
+- **Installed**（Tab 切入）：列出已装插件；Space 启停、f 收藏、回车进详情。详情里有 Enable/Disable、Update now、Uninstall，以及 Configure options（userConfig）与 Configure（内置 MCP 服务器）；显示 Not used recently 分组与 Last used。
+- **Marketplaces**（`/plugin market`）：浏览市场、更新列表、逐市场切换自动更新、移除市场。
+- `/plugin install <name>@<marketplace>`：会话内先打开详情（列出将添加的组件与官方市场插件的 token 成本估算），选作用域后安装。v2.1.275+ 支持 `/plugin install <name> --marketplace <来源>` 一步加市场并安装（未知来源会先要求确认）。
+- 关闭面板时有未生效变更会自动触发 `/reload-plugins`；更新插件后运行中的会话保持旧版本，并提示 Run /reload-plugins to apply。
+
+### claude plugin 命令族
+
+| 命令 | 作用 |
+| --- | --- |
+| `claude plugin install <name>@<marketplace>` | 安装；默认 user 作用域，`--scope project/local`；`--yes` 接受 command 来源（脚本用） |
+| `claude plugin enable` / `disable` | 作用于已声明该插件的最具体作用域 |
+| `claude plugin uninstall` | 卸载；默认 user 作用域 |
+| `claude plugin list` | 列出 Version / Scope / Status |
+| `claude plugin details <name>` | 组件清单与 token 成本（常驻加逐组件） |
+| `claude plugin update <name>@<marketplace>` | 更新单个插件 |
+| `claude plugin prune` | 清理卸载后残留的依赖 |
+| `claude plugin marketplace add/list/update/remove` | 市场注册、列表、更新、移除 |
+| `claude plugin validate` | 校验清单与路径，对未知字段给警告 |
+
+### 三种作用域
+
+| 作用域 | settings 文件 | 生效范围 |
+| --- | --- | --- |
+| user（默认） | `~/.claude/settings.json` 的 `enabledPlugins` | 本机全部项目 |
+| project | `.claude/settings.json`（随仓库提交） | 仓库协作者 |
+| local | `.claude/settings.local.json` | 仅本人、本仓库 |
+
+- project 提交 `.claude/settings.json` 只完成"登记"——协作者仍需各自跑 `claude plugin install <name>@<marketplace> --scope project` 拉取本体。
+- 优先级：local 覆盖 project，project 覆盖 user。Terminal、桌面应用本地会话与 VS Code 共用同一组 settings 文件。
+- 卸载 project 作用域插件时会询问：y = 只对自己停用（在 `.claude/settings.local.json` 写 false），u = 对所有人卸载（移出共享 settings）。
+- 自带 `defaultEnabled: false` 的插件装上后保持关闭，直到 `claude plugin enable <name>`。
+
+### 官方市场与自动更新
+
+- 官方市场 `claude-plugins-official` 在首次启动交互会话时自动添加；全新机器上跑脚本前要先 `claude plugin marketplace add anthropics/claude-plugins-official`，且插件 `@` 名必须精确匹配。
+- 自动更新默认按市场分级：官方市场开启（`knowledge-work-plugins`、`first-party-plugins` 除外）、claude.ai 市场开启；社区、第三方与本地市场关闭。Marketplaces 标签逐市场切换。
+- 移除市场会卸载该市场的全部插件并清除它们的 `enabledPlugins` 条目。
+
+### 信任与依赖
+
+- 插件能带 hooks 与 MCP 服务器——安装前在详情页审查；command 来源会显示命令并要求接受后才运行。
+- 安装插件会按同一作用域安装并启用其声明依赖；禁用被其他启用插件依赖的插件会失败；卸载后的孤儿依赖留到 `claude plugin prune`。
+
+## 开发调试
+
+- `claude --plugin-dir ./my-plugin`：免安装把本地目录当插件加载一个会话——改完即测，不污染 settings。
+- `claude plugin validate .`：在插件或市场目录里校验；未知顶层字段在此给警告，路径问题（缺 `./` 前缀、逃逸、不存在）在此暴露。
+- 组件改动后 `/reload-plugins` 或开新会话生效。
+- 本课示例文件：`plugin.json` 是覆盖元数据字段与 `userConfig` 的插件清单；`marketplace.json` 是覆盖五类 source 的市场清单。
+
+## 最佳实践
+
+- **组件先靠约定目录，键只在该替换时写。** 默认 `skills/`、`commands/` 等免声明；要把插件外的目录并进来用 `skills` 键（叠加）；要彻底换目录才写 `commands`、`agents` 等替换键；`hooks`、`mcpServers` 的显式声明与默认文件是合并，注意同名条目的覆盖方向。
+- **source 按分发意图选。** 同仓插件用相对路径（随市场仓库走）；外部仓库用 `github` 并配 `sha` 固定版本（`sha` 优先于 `ref`）；不受信分发用 `npm`（安装脚本永不执行）或 `archive` + `sha256`。
+- **作用域跟着共享意图走。** 个人工具 user；团队共享 project（提交 `.claude/settings.json`，并告知协作者各自 install）；本仓库临时实验 local。
+- **敏感值走 `sensitive` userConfig。** 存进安全凭据存储而不是 settings.json 的 `pluginConfigs`；引用用 `${user_config.KEY}`。
+- **版本固定用 sha。** `version` 不做 semver 校验，市场条目的 version 会让位给 plugin.json；要真正钉住外部来源，用 source 的 `sha`。
+- **命名避开保留字。** 插件名避开 `claude-`、`anthropic-` 前缀，市场名对照保留名单。
+
+## 常见问题
+
+- 装完插件，技能或命令没出现
+  先 `/reload-plugins` 或开新会话。安装结果行有四种状态：active now、需配置 MCP、reload needed、load failed（看 Errors 标签）。
+- `claude plugin marketplace add` 把地址当成了 GitHub 缩写
+  裸主机名会被误读；直链要加 `https://`，Git 仓库用 `git@host:path` 或完整 https URL，本地路径必须 `./` 开头。
+- `claude plugin validate` 提示未知字段，但插件还能装
+  顶层未知字段加载时被剥离（validate 警告）；但 `userConfig`、`channels` 条目、`lspServers`、`monitors` 内部的未知键会让插件加载失败——两个层级，处理方式不同。
+- 日志出现 Default commands/ folder is ignored
+  写了替换型组件键（`commands`、`agents`、`outputStyles`、`workflows`、`experimental.themes`），默认目录扫描被忽略。确认是有意替换；只想追加组件就删掉键，靠约定目录。
+- `/plugin install xxx@claude-plugins-official` 找不到插件
+  插件 `@` 名必须与市场名精确一致，官方市场名是 `claude-plugins-official`；全新机器的脚本环境没有"首次交互自动添加"，要先 `marketplace add anthropics/claude-plugins-official`。
+- 插件的 MCP 工具 hooks matcher 不命中
+  插件 MCP 工具的全名是 `mcp__plugin_<plugin>_<server>__<tool>`；只写服务器名的 matcher 永远不会触发。
+
+## 总结回顾
+
+摘要：
+
+Claude Code 插件是自有体系：清单 `.claude-plugin/plugin.json`（其余组件在插件根）只有 `name` 必填，缺省时按约定目录加载；组件键分三种行为——`skills` 叠加默认扫描，`commands`、`agents`、`outputStyles`、`workflows`、`experimental.themes` 替换，`hooks`、`mcpServers`、`lspServers` 与默认文件合并；组件路径必须以 `./` 开头且不能逃逸插件根。组件调用名统一带插件名前缀：`/my-plugin:skill`、`/my-plugin:command`、`@agent-my-plugin:agent`、`plugin:my-plugin:server`。分发靠 `.claude-plugin/marketplace.json`（`name` + `owner` + `plugins[]`，条目 `name` + `source` 七类来源，`strict` 控制条目组件字段是追加还是冲突），安装靠 `/plugin` 面板与 `claude plugin` 命令族，登记写进三份 settings 的 `enabledPlugins`——user / project / local 三作用域，local > project > user，project 提交共享但协作者仍需各自 install。官方市场 `claude-plugins-official` 首次交互自动添加；自动更新官方市场默认开启、社区与第三方默认关闭。开发时 `claude --plugin-dir` 免安装加载，`claude plugin validate` 校验。与 agent-plugins.org 标准不互通，唯一互通层是 skills（Agent Skills 规范）。
+
+一句话：
+
+> Claude Code 的插件体系是自有的——清单在 `.claude-plugin/` 子目录、市场只做目录、生效写进三份 settings；与开放标准互通的只有 skills 层。
+
+知识要点：
+
+- Claude Code 与 agent-plugins.org 标准是什么关系？哪些层互通？
+- `plugin.json` 放在哪、哪个字段必填？清单缺省时会怎样？
+- 组件键的叠加 / 替换 / 合并分别覆盖哪些键？
+- 组件路径有哪两条硬规则？哪两个键有例外？
+- skills、commands、agents、hooks、MCP 服务器在插件里的调用名分别长什么样？
+- `marketplace.json` 的必填字段是什么？source 有哪七类？`strict` 控制什么？
+- 三种安装作用域各写进哪个文件？优先级如何？project 作用域的协作者还要做什么？
+- `/plugin` 面板三个标签各能做什么？`claude plugin` 命令族有哪些子命令？
+- 官方市场何时自动添加？自动更新默认对哪些市场开启？
+- 本地开发如何免安装加载与校验？
+
+## 参考资料
+
+- [Claude Code 插件清单参考（Plugin manifest reference）](https://code.claude.com/docs/en/plugins/manifest-reference.md)
+- [Claude Code 市场清单参考（Marketplace reference）](https://code.claude.com/docs/en/plugins/marketplace-reference.md)
+- [Claude Code 插件安装（Installing plugins）](https://code.claude.com/docs/en/plugins/install.md)
+- [Claude Code 插件组件（Plugin components）](https://code.claude.com/docs/en/plugins/components.md)

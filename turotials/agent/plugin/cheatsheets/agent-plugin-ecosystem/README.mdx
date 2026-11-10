@@ -1,0 +1,211 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="agent-plugin-ecosystem" title="标准与全景/生态全景" name="Docs" />
+
+# 生态全景
+
+各家 AI Agent 客户端发展出了私有插件格式：即使插件底层组件相同，作者也必须为每个客户端重新整理或复制组件。Agent Plugins（agent-plugins.org）是为解决这一碎片化问题而生的开放、厂商中立打包标准，当前版本 v1.0.0（Published）。本课建立生态全景：标准只统一"一个插件目录里放什么、加载时坏一层怎么办"，分发、安装、注册表、启用/更新、权限、沙箱全部留给客户端自定。读完本课，你应能对任何插件需求先判断"哪些部分跨客户端可移植、哪些必须按客户端分别配置"，并知道本手册各阶段分别回答什么问题。
+
+```mermaid
+flowchart LR
+    subgraph pkg["可移植核心：一个插件 = 一个目录"]
+        PJ["plugin.json<br/>插件清单"]
+        SK["skills/<br/>Agent Skills"]
+        MC["mcp.json<br/>MCP 服务器"]
+        EX["com.example.client/<br/>客户端扩展目录"]
+    end
+    subgraph host["客户端（规范外，各自决定）"]
+        C1["官方支持客户端<br/>Codex、VS Code、Cursor 等"]
+        C2["未采用标准的客户端<br/>Claude Code、OpenCode、pi"]
+    end
+    C1 -->|"发现固定位置，按最窄失败边界加载"| pkg
+    C2 -.->|"只消费互通层，如 skills 内容"| pkg
+```
+
+| 回查点 | 结论 |
+| --- | --- |
+| 当前版本 | v1.0.0（Published） |
+| 规范内 | plugin.json + skills/ + mcp.json + 反向域名扩展目录的统一结构 |
+| 规范外 | 分发、安装、注册表、启用/更新、权限、沙箱、客户端特有能力 |
+| 失败边界 | 按最窄适用层级降级；单个组件失败不阻断其他组件 |
+| 治理 | TSC 初始成员来自 Amazon、Cursor、Microsoft、OpenAI、Vercel；文档以 CC BY 4.0 公开 |
+| 官方兼容客户端 | 11 家（2026-11-10 核对；Perplexity Computer 的 MCP 不含 stdio） |
+
+## 标准管什么、不管什么
+
+规范内只有一件事：给共享组件一个统一、可预测的结构——插件清单和固定发现位置。规范外的一切装载行为——分发、安装、注册表、启用与更新、权限、沙箱、客户端特有能力——仍由各客户端自行控制。
+
+这条切分的依据是组件与客户端运行时的耦合度：技能文本、MCP 声明这类内容与客户端运行模型无关，统一它们成本最低、收益最大；而怎么装、装在哪、给什么权限，深度依赖各客户端的运行模型，强行统一反而装不进现有客户端。由此得到本课的核心判断：**组件内容可移植，装载行为客户端自定。** 后文的失败边界、客户端现状和选型判断都从这句话推出。
+
+## 可移植核心
+
+一个 Agent 插件就是一个文件系统目录，内含四件固定位置的部分。规范在设计决策里明确了这个选择：插件以目录为包单元，而非 `.zip` / `.tar.gz` 等压缩包或注册表 bundle——这样能用 `ls`、`cat`、`git` 等标准工具直接检查，开发时就地编辑，版本控制无需特殊工具；固定根级位置则消除了发现歧义和"多来源优先级"问题。
+
+四件部分各自回答一个独立问题，共同构成最小互操作基础：
+
+- **plugin.json**：这个插件是谁、是什么——身份与元数据。
+- **skills/**：它能做什么新任务——可移植的技能组件。
+- **mcp.json**：它能接什么外部系统——可移植的 MCP 服务器声明。
+- **客户端扩展目录**：某个客户端想在核心之外加什么——规范承认、内容客户端自定。
+
+### plugin.json
+
+清单是插件的入口：固定位于插件根目录，客户端必须先加载并验证它，再做组件发现或应用客户端行为。最小合法清单只有两个必填字段：
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "my-plugin"
+}
+```
+
+关键边界：schema 是封闭的——顶层只允许 `$schema`、`name`、`version`、`description`、`author`、`homepage`、`repository`、`license`、`keywords`、`extensions` 十个字段；未知顶层字段是 schema 违规，但客户端应报告并忽略后继续加载；其他文件不能替换、补充或覆盖根 plugin.json 的核心字段。字段级细节与校验规则见 [1.2 plugin.json](?path=/docs/plugin-manifest--docs)。
+
+### skills
+
+`skills/` 是技能组件的固定发现位置：每个直接子目录只要包含名为 `SKILL.md` 的常规文件，就算一个技能；客户端不得向更深层递归搜索。技能格式本体遵循 [Agent Skills 规范](https://agentskills.io/specification)（agentskills.io）——本标准只管"在哪发现"，不管"怎么写技能"。
+
+边界：不合规的技能被跳过（客户端应报告），不阻断其他组件；`skills/` 整体缺失不是错误。SKILL.md 的写法见 [2.1 编写 Skills](?path=/docs/writing-skills--docs)。
+
+### mcp.json
+
+MCP 服务器声明固定位于插件根目录，禁止内联进 plugin.json。文件只允许 `$schema` 与 `mcpServers` 两个顶层字段（空 `mcpServers` 合法），每个服务器条目按三种封闭传输变体之一校验：
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "analyze": {
+      "type": "stdio",
+      "command": "./bin/analyze"
+    }
+  }
+}
+```
+
+关键边界：stdio 之外还有 `streamable-http` 与 `sse`（旧版 HTTP+SSE）两种远程变体，远程 `headers` 禁止内嵌凭证；支持 MCP 的客户端必须至少支持 stdio 或 streamable-http 之一，建议两者都支持，sse 可选；stdio 子进程环境必须包含 `PLUGIN_ROOT` 与 `PLUGIN_DATA` 两个变量，占位符仅在 `args`、`env` 值、`cwd` 中展开。传输语义与失败处理见 [2.2 接入 MCP](?path=/docs/mcp-servers--docs)。
+
+### 客户端扩展目录
+
+客户端专有数据使用反向域名命名空间（如 `com.example.client`）承载，有两种机制：清单 `extensions` 字段（成员值必须是对象）和以命名空间命名的顶层目录（如 `com.example.client/`）；客户端可用其一或两者，两种表示可独立存在。真实例子：Codex 在根 plugin.json 的 `extensions.com.openai` 下承载自己的专有配置。
+
+边界：客户端对未实现命名空间的清单条目必须忽略、不校验值内容；标准不注册命名空间——反向域名是去中心化的防冲突约定，无需中央注册表。两种机制的取舍见 [2.3 客户端扩展](?path=/docs/client-extensions--docs)。
+
+## 失败边界
+
+失败边界回答"装一个插件，最坏坏到哪一层"。规范要求客户端按**最窄适用失败边界**（narrowest applicable failure boundary）降级，共五级：
+
+| 故障点 | 最窄处理 |
+| --- | --- |
+| plugin.json 本身路径越界或无效 | 拒绝整个插件 |
+| 固定组件位置越界（如 `skills` 不是目录） | 该组件类型无效，继续加载其他类型 |
+| 发现的 SKILL.md 越界 | 跳过该技能 |
+| MCP 服务器的 `command` 或 `cwd` 越界 | 该服务器条目无效，继续加载其他服务器 |
+| 其他任何包路径越界 | 拒绝访问该路径 |
+
+配套两条韧性规则：单个组件类型、条目或进程的失败不得阻止加载其他独立有效的组件；固定位置缺失不是错误。对插件作者，这意味着写坏一个 skill 不会让整个插件装不上；对客户端实现者，这意味着必须逐级降级并报告，而不是一票否决。
+
+## 版本与治理
+
+当前规范是 v1.0.0（Published），规范性语言遵循 RFC 2119 / RFC 8174（MUST、SHOULD 等关键词仅在全大写时生效）；附录 A 与 Design Decisions 为非规范性内容。治理与包格式分离，定义于规范仓库的 Technical Charter（GOVERNANCE.md）。
+
+- **技术指导委员会（TSC）**：初始成员是来自 Amazon、Cursor、Microsoft、OpenAI、Vercel 的核心维护者。
+- **许可与开发**：公开开发，文档以 CC BY 4.0 公开；规范、Schema、治理与贡献流程都在 GitHub 的 agent-plugins-spec 仓库。
+- **讨论渠道**：GitHub Discussions 异步提案（需说明具体的可移植需求与实现者支持）；Agent Plugins Discord 用于同步协作。
+
+实际含义：OpenAI（Codex）、Cursor、Microsoft（VS Code）都在 TSC，标准有主流客户端厂商背书；但厂商背书不等于每条产品线都已落地，具体支持状态以下文的官方兼容列表与各客户端文档为准。
+
+## 兼容客户端
+
+客户端可以增量采用可移植组件类型。规范对客户端的最低要求是：能从目录加载插件、做封闭 schema 校验、按固定位置发现组件、至少支持 skills 或 MCP 两种组件类型之一——所以"出现在兼容列表"只说明它加载标准包，支持到什么程度要看它自己的声明。
+
+2026-11-10 核对的官方 [Compatible Clients](https://agent-plugins.org/compatible-clients) 列表共 11 家，全部声明支持 Agent Skills 与 MCP 两类组件，差异集中在 MCP 传输：
+
+| 客户端 | MCP 传输 |
+| --- | --- |
+| VS Code | stdio、Streamable HTTP、legacy SSE |
+| Cursor | stdio、Streamable HTTP、legacy SSE |
+| GitHub Copilot | stdio、Streamable HTTP、legacy SSE |
+| ChatGPT & Codex | stdio、Streamable HTTP |
+| Kiro | stdio、Streamable HTTP、legacy SSE |
+| Hermes Agent | stdio、Streamable HTTP |
+| OpenClaw | stdio、Streamable HTTP、legacy SSE |
+| Grok Bot | stdio、Streamable HTTP、legacy SSE |
+| NanoClaw | stdio、Streamable HTTP |
+| OpenHands | stdio、Streamable HTTP |
+| Perplexity Computer | Streamable HTTP、legacy SSE（无 stdio） |
+
+表中 legacy SSE 即规范的 `sse` 变体（旧版 HTTP+SSE）。官方页面对每家附有接入说明链接，部分附源码链接。这是会过时的生态快照：插件要选目标客户端时，回到该页面核对当期声明。
+
+## 四个客户端的支持状态
+
+本手册覆盖 Codex、Claude Code、OpenCode、pi 四个客户端，它们对标准的态度各不相同——这是全部后续课程选型判断的前提：
+
+| 客户端 | Agent Plugins（plugin.json 清单） | Skills 层 | 客户端自有插件/扩展体系 |
+| --- | --- | --- | --- |
+| Codex | 官方支持：根 plugin.json 是官方插件包格式 | 声明支持 Agent Skills | `.codex-plugin/plugin.json` 兼容叠加层、marketplace、`codex plugin` CLI |
+| Claude Code | 未采用（官方文档无提及） | 遵循 agentskills.io，skill 内容可互通 | `.claude-plugin/plugin.json` + `marketplace.json` + `/plugin` 体系 |
+| OpenCode | 未原生支持（支持请求 issue #40993 开放中） | 兼容 `.claude/skills` 与 `.agents/skills` 路径 | JS/TS 插件（opencode.json `plugins` 数组、`.opencode/plugins/` 自动发现） |
+| pi | 未原生支持（社区/生态包有对接） | 实现 agentskills.io，兼容 `~/.agents/skills` 与 `.agents/skills` | TypeScript extensions（`pi.on` 等事件）+ `pi install` 包分发 |
+
+由这张表得出三个本手册反复用到的判断：
+
+- **四端当前全部互通的只有 skills 内容层。** 一份符合 agentskills.io 的 SKILL.md，四个客户端都能按各自路径发现加载——这是 [7.1 多客户端兼容](?path=/docs/multi-client-portability--docs) 做路径映射的基础。
+- **plugin.json 目前只有 Codex 直接消费。** 对 Claude Code 要走 `.claude-plugin` 打包，对 OpenCode / pi 则把目录内容按各自机制放置；"一份目录装走全部"还不成立。
+- **MCP 声明可移植，配置自定。** 标准的 mcp.json 是可移植声明，各客户端实际的 MCP 配置位置与作用域互不相同，见 [2.2 接入 MCP](?path=/docs/mcp-servers--docs) 与阶段 3–6 各客户端课程。
+
+## 最佳实践
+
+- **先分层再选型。** 把需求拆成组件内容（技能文本、MCP 声明，优先按标准写）、装载行为（安装、更新，按客户端处理）、专有能力（hooks、权限、UI，走扩展层或客户端自有体系）三类，再决定写什么、写几份。
+- **跨四端复用以 skills 为主干。** 用标准 `skills/` 布局 + agentskills.io 兼容的 SKILL.md，保证内容层全互通；MCP 与扩展按客户端分别接线。
+- **只有 Codex 可以直接依赖标准清单做完整插件。** 面向其他客户端时，分别采用其原生体系打包：Claude Code 用 `.claude-plugin`，OpenCode / pi 用各自机制；不要假设别的客户端会读 plugin.json。
+- **深度定制不要塞进可移植核心。** 需要客户端行为钩子时，用标准扩展目录（2.3）承载客户端认可的扩展，或直接用客户端自有扩展体系，并预期这部分不可跨端。
+
+## 常见问题
+
+- 客户端支持 Agent Skills，是不是就等于支持 Agent Plugins？
+  不是，两者是不同层的规范：Agent Skills（agentskills.io）只管 SKILL.md 怎么写，Agent Plugins 管包格式——清单、固定位置和失败边界。Claude Code、OpenCode、pi 都能加载 skill 内容，但不认标准清单。判断方法：查客户端文档是否按固定位置发现根 plugin.json 并做封闭 schema 校验。
+- 插件能像 npm 包那样压缩成文件分发，或发到注册表吗？
+  不能按规范预期这样做：规范明确包单元是文件系统目录，而非 `.zip` / `.tar.gz` 等压缩包或注册表 bundle；分发、安装、注册表都在规范外，由各客户端自定。实际可用的分发渠道（git、npm、各端市场）见 [7.3 分发与版本](?path=/docs/distribution-versioning--docs)。
+- 客户端出现在官方兼容列表，就等于支持全部组件类型和 MCP 传输吗？
+  不等于。客户端按增量采用原则选择支持的组件类型，MCP 传输也各有取舍——例如 Perplexity Computer 的 MCP 只有 Streamable HTTP 与 legacy SSE，不支持 stdio。以官方 compatible-clients 页面上每家声明的组件与传输为准。
+
+## 本手册路线导览
+
+本手册按"先标准本体、再分客户端、最后工程化"组织，各阶段与客户端的对应关系如下：
+
+| 阶段 | 内容 | 适用范围 |
+| --- | --- | --- |
+| 1 标准与全景（1.1–1.3） | 生态全景、plugin.json、第一个插件 | 通用理解；1.3 的实操在 Codex 验证 |
+| 2 可移植核心构件（2.1–2.3） | Skills、mcp.json、客户端扩展目录的写法 | 标准本身跨客户端；各端消费情况见阶段 3–6 |
+| 3–6 各客户端 | Codex、Claude Code、OpenCode、pi 的配置与专有扩展 | 各自对应的客户端 |
+| 7 工程化进阶（7.1–7.4） | 多客户端兼容、调试一致性、分发版本、安全权限 | 全部客户端 |
+
+## 总结回顾
+
+摘要：
+
+各 AI Agent 客户端私有插件格式造成同一份组件要按客户端重复组织，Agent Plugins v1.0.0 作为开放、厂商中立的标准，只统一插件目录的结构与失败边界：清单 plugin.json（封闭 schema，必填 `$schema` 与 `name`）、固定位置 skills/（Agent Skills）、固定位置 mcp.json（三种封闭传输变体）和反向域名扩展目录，插件以目录为包单元，按最窄适用失败边界逐级降级。治理上由 Amazon、Cursor、Microsoft、OpenAI、Vercel 维护者组成 TSC，文档 CC BY 4.0 公开。官方兼容列表 11 家客户端全部支持 skills 与 MCP 组件，MCP 传输各有取舍（Perplexity Computer 无 stdio）。本手册四个客户端中，只有 Codex 官方消费 plugin.json，四端当前全部互通的是 skills 内容层。
+
+一句话：
+
+> Agent Plugins 只统一"插件目录里放什么、坏一层怎么办"，不管分发与权限；跨端可移植的现实主干是 skills 层，plugin.json 目前只有 Codex 官方消费。
+
+知识要点：
+
+- 规范内的四个组成部分分别是什么、各自固定在哪个位置？
+- 失败边界的五级最窄处理分别对应什么故障点？两条韧性规则是什么？
+- TSC 由哪五家公司的维护者组成？当前规范版本与许可是什么？
+- 官方兼容列表有多少家客户端？哪家不支持 stdio？
+- 本手册四个客户端对标准的支持状态分别是什么？哪一层内容当前四端互通？
+
+## 参考资料
+
+- [Agent Plugins 官网（问题背景、标准范围与治理）](https://agent-plugins.org/)
+- [Agent Plugins Specification v1.0.0](https://agent-plugins.org/specification)
+- [Agent Plugins Compatible Clients](https://agent-plugins.org/compatible-clients)
+- [Agent Skills 规范（agentskills.io）](https://agentskills.io/specification)
+- [Codex 插件打包指南](https://developers.openai.com/plugins/build/plugins)
+- [Claude Code Skills 文档](https://code.claude.com/docs/en/skills)
+- [OpenCode issue #40993：Agent Plugins 支持请求](https://github.com/anomalyco/opencode/issues/40993)
+- [pi 文档：Skills](https://pi.dev/docs/latest/skills)

@@ -1,0 +1,170 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="distribution-versioning" title="工程化进阶/分发与版本" name="Docs" />
+
+# 分发与版本
+
+[7.1 多客户端兼容](?path=/docs/multi-client-portability--docs) 回答了插件跨端"长什么样"，本课回答另一半：它怎么从作者到达用户、版本号怎么演进。核心判断先给出——**分发整体在 Agent Plugins 规范之外**：规范只把插件定义为"一个目录"，每条分发渠道（市场清单、npm 包、git 仓库）最终都在做同一件事，把一个目录送到客户端能读到的位置；规范留下的公共约定只有版本语义——`version` 推荐 SemVer 且客户端不得拒绝非 SemVer 值，schema 标识符永不重指派。读完本课，你应能为一份插件报出"走哪条渠道到哪个端、版本怎么表达与固定、更新时会发生什么"，并按最佳实践的检查单确认目录可分发。
+
+边界：市场条目的完整字段与安装作用域属各端课（[3.2](?path=/docs/codex-plugins--docs)、[4.2](?path=/docs/claude-plugins--docs)、[5.3](?path=/docs/opencode-plugins--docs)、[6.3](?path=/docs/pi-mcp-packages--docs)），本课只做渠道横向汇总，不重复字段表；"分发在规范外"的全景边界由 [1.1 生态全景](?path=/docs/agent-plugin-ecosystem--docs) 建立，本课是其分发侧的具体化；安装后的信任与审批属 [7.4 安全与权限](?path=/docs/security-permissions--docs)。
+
+```mermaid
+flowchart LR
+  A["插件目录<br/>plugin.json（version + $schema）<br/>skills/ · mcp.json"] --> C
+  subgraph C["分发渠道（规范外，客户端自定）"]
+    direction LR
+    M["市场清单<br/>Codex · Claude Code"]
+    N["npm 包<br/>OpenCode · pi"]
+    G["git 仓库<br/>四端共同来源"]
+  end
+  C --> U["用户客户端<br/>登记 → 拉取 → 缓存 / 启用"]
+```
+
+四端分发渠道对照（本课的回查入口）：
+
+| 客户端 | 市场文件 / 分发声明 | 来源类型 | 更新命令 | 细节课 |
+| --- | --- | --- | --- | --- |
+| Codex | `.agents/plugins/marketplace.json`（仓库级；个人级在 `~/.agents/plugins/`） | local / url / git-subdir / npm | `codex plugin marketplace upgrade` | [3.2](?path=/docs/codex-plugins--docs) |
+| Claude Code | `.claude-plugin/marketplace.json` | 相对路径 / github / git url / git-subdir / npm / archive / command | `claude plugin update`、`claude plugin marketplace update` | [4.2](?path=/docs/claude-plugins--docs) |
+| OpenCode | `opencode.json(c)` 的 `plugins` 数组（无市场清单） | npm 包 / Git 规格 / 本地目录 | `opencode plugin update` | [5.3](?path=/docs/opencode-plugins--docs) |
+| pi | `pi install` 写入 `settings.json` 的 `packages` 数组 | `npm:` / `git:` / URL / 本地路径 | `pi install` 重装、`pi update --extensions` | [6.3](?path=/docs/pi-mcp-packages--docs) |
+
+## 分发在规范之外
+
+规范在设计决策里明确了包单元的选择：插件以**文件系统目录**为包单元，而不是 `.zip` / `.tar.gz` 等压缩包或注册表 bundle。三个直接好处：用 `ls`、`cat`、`git` 等标准工具就能检查内容；开发时就地编辑；版本控制无需特殊工具。
+
+这个选择决定了分发的形状，推出三条判断：
+
+- **分发 = 送目录。** 无论市场清单、npm 包还是 git 仓库，每条渠道最终都归结为"让客户端拿到一个目录"；渠道差异只在"怎么登记、怎么拉取、拉到哪缓存"。
+- **git 仓库是四端共同分母。** 四个客户端都接受某种 git 来源——目录设计对版本控制友好是直接原因。跨端分发最大的公约数就是"一个 git 仓库装一份插件目录"。
+- **分发机制整体在规范之外。** 规范不定义分发、安装、注册表、启用/更新与缓存，全部由客户端自定；也因此四端渠道形态各不相同，没有"标准安装命令"可言。
+
+## 分发渠道
+
+渠道形态分三类：市场清单（Codex、Claude Code 用清单登记条目）、npm 包（OpenCode、pi 把包当分发单元）、git 仓库（四端共同来源）。各端分发面的回查事实如下；条目字段、命令语法与安装作用域的完整规则见细节课。
+
+### Codex
+
+- 市场清单两个位置：仓库级 `$REPO_ROOT/.agents/plugins/marketplace.json` 随仓库共享给协作者，个人级 `~/.agents/plugins/marketplace.json` 只作用本机；`codex plugin marketplace add` 注册，接受 GitHub 缩写、Git URL、本地目录三类来源，`--ref` 固定市场 ref，`--sparse` 只拉取选定目录。
+- 条目 `source` 四类：`local`（仓库内目录，可简写为纯字符串路径）、`url`（整个 Git 仓库为一个插件）、`git-subdir`（子目录，可用 `ref` / `sha` 选择器）、`npm`（`package` 必填，`version` 与 `registry` 可选）。
+- npm 是不受信分发通道：Codex 下载包时**不执行生命周期脚本**。
+- 经市场安装的插件按版本进缓存 `~/.codex/plugins/cache/<市场>/<插件>/<版本>/`；本地插件的版本显示为 `local`。
+- 官方示例市场 [openai/plugins](https://github.com/openai/plugins) 的市场清单位于默认路径 `.agents/plugins/marketplace.json`。
+- 市场刷新（`marketplace upgrade`）期间，Codex 可为已配置的插件安装或刷新文件——即使该插件 `enabled = false`。
+
+### Claude Code
+
+- 市场清单 `.claude-plugin/marketplace.json`；市场是"目录"不是商店：只登记"有哪些插件、从哪拉"，本体仍从条目 `source` 指向的位置获取。`claude plugin marketplace add` 注册，接受 GitHub 缩写、Git URL、本地路径、直链四类来源。
+- 条目 `source` 七类：相对路径（同仓插件，随市场仓库走）、`github`、git url、`git-subdir`（`ref` / `sha`）、`npm`（`package` / `version` / `registry`）、`archive`（HTTPS 压缩包 + `sha256` 内容哈希）、`command`（命令输出一个绝对路径）。
+- 不受信分发通道两条：npm 来源**安装脚本永不执行**；`archive` 必须携带 `sha256` 内容哈希。
+- 官方市场 [anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official) 首次启动交互会话时自动添加；自动更新默认按市场分级——官方市场开启（个别官方市场插件除外）、claude.ai 市场开启，社区、第三方与本地市场关闭。
+
+### OpenCode
+
+- 没有市场清单：npm 包本身就是分发单元，`opencode.json(c)` 的 `plugins` 数组声明条目（npm 包名、`@1.2.0` 固定版本、Git 规格、本地路径、带 `options` 的对象）；`opencode plugin add <包>` 安装并写回配置。
+- 发布走 `npm publish`；私有分发用 Git 规格：`github:acme/plugin`、`git+ssh://...#ref`，支持分支、tag、完整 commit hash 与子目录选择器。
+- 本地目录是"直接配置、不安装"：`opencode plugin add` 不接受本地路径，本地插件也不参与 `check` / `update`。
+
+### pi
+
+- `pi install` 四类来源写入 `settings.json` 的 `packages` 数组：`npm:`、`git:`（URL 视为 git）、本地路径（直接加载，不复制、不装依赖）。
+- [pi.dev/packages](https://pi.dev/packages) 是唯一画廊式入口：npm 包带关键词 `pi-package` 即被画廊收录。
+- 团队共享用 `--local` 把声明写进项目 `.pi/settings.json`（project trust 之后才读取）。
+
+## 版本语义
+
+版本有两个独立的轴：`plugin.json` 的 `version` 描述插件自身的演进，`$schema` 描述清单遵循哪一版规范。规范的公共约定覆盖两者。
+
+### version：推荐 SemVer，不得拒绝非 SemVer
+
+规范对 `version` 的三条约定：
+
+- `version` 是字符串，**推荐 Semantic Versioning**，用途是更新检查与缓存新鲜度（update checks and cache freshness）；
+- 客户端 **MUST NOT** 仅因 `version` 不是合法 SemVer 而拒绝清单——写 `1.0`、`v2-beta` 这类值不会让插件失效；
+- SemVer 三段的含义：major 破坏性变更、minor 向后兼容的新增、patch 修复；客户端 MAY 据此判断是否有更新、缓存是否过期。
+
+客户端侧的实证：Claude Code 的清单 `version` 就是普通字符串，不做 semver 校验。
+
+### schema 版本：标识符永不重指派
+
+针对 `$schema` 的演进策略，规范给出的是强约束：
+
+- 每个规范版本同时发布 `plugin.schema.json` 与 `mcp.schema.json`，版本号与规范一致；
+- **已发布的 canonical schema 标识符永不重指派给不同内容**——`https://agent-plugins.org/schemas/1.0.0/plugin.schema.json` 永远指向同一个 schema；
+- 已有插件可以继续指向旧版本；客户端按声明的标识符加显式兼容映射判断支持，且只在"明确认定两版本兼容"时才把多个标识符映射到同一实现；
+- 声明了客户端不支持的版本时，必须拒绝该插件并应报告不支持的版本；加载时**不得联网拉取 schema**；
+- `mcp.json` 的 `$schema` 必须与 `plugin.json` 声明的版本一致——不一致只禁用该插件的 MCP，技能等其他组件照常（失败边界见 [2.2 接入 MCP](?path=/docs/mcp-servers--docs) 与 [7.2 调试与一致性](?path=/docs/debugging-conformance--docs)）。
+
+作者侧的结论：`$schema` 停留在目标客户端已支持的最高版本（当前普遍是 1.0.0），确认目标端支持新版本后再升级；`version` 按自己的节奏演进——两条轴互不绑定。
+
+### 各端版本表现
+
+| 客户端 | 版本从哪来 | 版本在哪里表达 |
+| --- | --- | --- |
+| Codex | `plugin.json` 的 `version`（决定缓存目录名；本地插件固定为 `local`） | 来源级：git 条目的 `ref` / `sha`；npm 条目的 `version`（接受版本号、distribution tags 与版本范围） |
+| Claude Code | `plugin.json` 的 `version`（不做 semver 校验；市场条目 `version` 让位于它） | 来源级：`ref` / `sha`（sha 优先于 ref）、npm `version`、archive `sha256` |
+| OpenCode | npm 包自身的 `package.json` | `plugins` 数组条目：`@1.2.0` 精确版本；Git 规格的分支 / tag / 完整 commit hash |
+| pi | 包的 `package.json` `version`（changelog 显示与之比对，git 包需该字段递增才显示） | `pi install` 声明：`npm:...@1.0.0` 精确版本；`git:...@v1` 的 tag / commit |
+
+## 更新与固定
+
+各端"更新"发生什么、用什么固定：
+
+| 客户端 | 更新动作与行为 | 固定手段 | 默认浮动 |
+| --- | --- | --- | --- |
+| Codex | `codex plugin marketplace upgrade`（全部或单个市场）刷新市场，刷新期间可为已配置插件安装或刷新文件（即使 `enabled = false`）；装好开新会话验证 | 市场 `add --ref`；git 条目 `ref` / `sha`；npm `version` | 市场清单未 `--ref` 时随 git 来源移动 |
+| Claude Code | `claude plugin update <name>@<marketplace>` 或面板 Update now；运行中的会话保持旧版本；`prune` 清理孤儿依赖 | source `sha`（优先于 `ref`）、npm `version`、archive `sha256` | 相对路径随市场仓库走；自动更新按市场分级 |
+| OpenCode | `opencode plugin check` 查过期、`opencode plugin update [包]` 刷新；本地插件不参与 | `@1.2.0` 精确版本；完整 commit hash | 分支 / tag / 版本范围在启动时检查更新 |
+| pi | `pi install` 重装；`pi update --extensions` 对账；启动期安装失败仅警告跳过、下次重试 | `@1.2.3` 精确版本；git tag / commit | npm 浮动版本有新版即重装；git 重置到远程 ref |
+
+判断句：**固定是"写进声明的值"，不是开关。** OpenCode 与 pi 都以声明精确度决定更新行为——精确版本与完整 commit hash 永不被自动更新移动，分支 / tag / 版本范围会跟随；Claude Code 用 `sha` 钉死外部来源（`sha` 优先于 `ref`）；Codex 的 npm `version` 接受版本号、distribution tags 与版本范围，写什么值就是什么行为。要可复现，外部来源一律精确版本或 sha；只有同仓相对路径才应该随仓库走。
+
+## 最佳实践
+
+作者发布检查单，推渠道前逐项过一遍：
+
+- **目录自包含。** 符号链接解析后不逃逸插件根——Claude 拒绝 `..` 路径逃逸，Codex 限定 hook 路径在插件根内；路径越界与密钥红线属 [7.4 安全与权限](?path=/docs/security-permissions--docs)。
+- **清单字段完整。** `$schema` 指向现行 schema、`name` 用 kebab-case、`version` 用 SemVer，`description` / `author` / `license` 补全——封闭 schema 的字段级规则见 [1.2 plugin.json](?path=/docs/plugin-manifest--docs)。
+- **skills 命名与结构合规。** 每个技能是 `skills/<name>/SKILL.md`，frontmatter 只用标准字段才能跨端——编写规则见 [2.1 编写 Skills](?path=/docs/writing-skills--docs)。
+- **version 与 $schema 分开演进。** `version` 按 SemVer 走，破坏性变更升 major；`$schema` 只在确认目标端支持后升级——标识符永不重指派保证旧清单长期可读。
+- **按信任模型选渠道。** 不受信分发选 npm（Codex / Claude Code 不执行安装期脚本）或 `archive` + `sha256`；外部 git 来源用 `sha` 而非分支；同仓团队分发用市场相对路径，随仓库一起走。
+- **一份目录多渠道。** git 仓库是四端共同分母，同一份目录可以同时挂在市场清单、npm 包与 git 来源上——多端布局见 [7.1 多客户端兼容](?path=/docs/multi-client-portability--docs)。
+
+## 常见问题
+
+- 更新了插件，会话里还是旧行为
+  先让新版本生效：Codex 经市场安装的是缓存副本，开新会话验证；Claude Code 运行中的会话保持旧版本，跑 `/reload-plugins` 或开新会话；OpenCode 与 pi 先检查声明是否精确固定——精确版本与完整 commit hash 不会被 `update` / 重装移动；改声明后，OpenCode 的 `plugins` 数组改动自动重载，pi 用 `/reload`。
+- npm 渠道安装会不会执行恶意脚本
+  分发期不会：Codex 下载 npm 包不执行生命周期脚本，Claude Code 的 npm 来源安装脚本永不执行。但分发安全不等于运行安全——插件本体的代码（OpenCode 的 JS 插件、stdio MCP 子进程）在运行期照常执行，安装时的信任与审批见 [7.4 安全与权限](?path=/docs/security-permissions--docs)。
+
+## 总结回顾
+
+摘要：
+
+Agent Plugins 规范把插件定义为"一个目录"而非压缩包或注册表 bundle，分发、安装、注册表、启用/更新与缓存全部在规范之外，由各客户端自定——四端渠道形态因此各不相同，但都在做"把目录送到客户端能读到的位置"这一件事，git 仓库是四端共同分母。Codex 与 Claude Code 用市场清单登记条目（`.agents/plugins/marketplace.json` 与 `.claude-plugin/marketplace.json`），OpenCode 把 npm 包当分发单元（`plugins` 数组声明 + `npm publish`），pi 用 `pi install` 把包写进 settings 的 `packages` 数组并以 `pi.dev/packages`（关键词 `pi-package`）作画廊；npm（安装期脚本不执行）与 archive + sha256 是各端的不受信分发通道。版本有两条独立轴：`version` 推荐 SemVer、用于更新检查与缓存新鲜度、客户端不得拒绝非 SemVer 值；schema 标识符永不重指派，客户端按声明加兼容映射判断支持、不支持的版本必须拒绝并报告、加载时不联网拉取 schema，`mcp.json` 的 `$schema` 必须与 `plugin.json` 版本一致（不一致只禁 MCP）。各端版本表达与固定手段不同，共同规律是"固定写进声明"：精确版本、完整 commit hash、`sha` 优先于 `ref`；更新后的生效动作也不同——Codex 开新会话、Claude Code `/reload-plugins`、pi `/reload`。
+
+一句话：
+
+> 分发在规范之外——插件只是目录，渠道只是"把目录送到客户端能读到的位置"；规范留下的公共约定只有版本语义：`version` 推荐 SemVer 且不得被拒绝，schema 标识符永不重指派。
+
+知识要点：
+
+- 规范为什么选目录作包单元？这给分发带来哪三条推论？
+- 四端各靠什么载体分发？git 在其中扮演什么角色？哪些通道算"不受信分发"？
+- `version` 的规范语义是什么？客户端能不能拒绝非 SemVer 版本？
+- schema 版本如何演进？"标识符永不重指派"对作者意味着什么？`mcp.json` 与 `plugin.json` 的 schema 版本不一致会怎样？
+- 四端各自从哪里取版本、在哪里表达版本？哪些值浮动、哪些被钉死？
+- 各端的更新命令是什么？更新后分别怎样生效？"固定是写进声明的值"是什么意思？
+
+## 参考资料
+
+- [Agent Plugins 规范 v1.0.0（specification.md；2026-11-10 核实：目录为包单元、version 语义、schema 版本与兼容策略）](https://agent-plugins.org/specification.md)
+- [Build plugins — OpenAI 开发者文档（2026-11-10 核实：市场位置、source 类型、npm 不执行生命周期脚本、缓存路径与刷新行为）](https://developers.openai.com/plugins/build/plugins)
+- [Plugins — Codex 官方文档](https://learn.chatgpt.com/docs/plugins)
+- [Claude Code 市场清单参考（Marketplace reference）](https://code.claude.com/docs/en/plugins/marketplace-reference.md)
+- [Claude Code 插件安装（Installing plugins）](https://code.claude.com/docs/en/plugins/install.md)
+- [Plugins — OpenCode 官方文档](https://opencode.ai/docs/plugins/)
+- [Packages — pi 官方文档](https://pi.dev/docs/latest/packages)
+- [pi.dev/packages — pi 包画廊](https://pi.dev/packages)
+- [anthropics/claude-plugins-official — Claude Code 官方市场](https://github.com/anthropics/claude-plugins-official)
+- [openai/plugins — OpenAI 官方示例插件市场](https://github.com/openai/plugins)

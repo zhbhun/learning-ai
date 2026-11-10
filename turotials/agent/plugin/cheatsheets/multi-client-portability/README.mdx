@@ -1,0 +1,274 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="multi-client-portability" title="工程化进阶/多客户端兼容" name="Docs" />
+
+# 多客户端兼容
+
+阶段 1–6 已按客户端分别讲完各自的体系，本课把它们放进同一张桌子：一份插件（或其中一部分）到底能被几个客户端直接用、换一个端要改什么。核心判断是**按层判断可移植性，而不是按"客户端支不支持插件"一刀切**：skills 内容层四端互通，标准清单层目前只有 Codex 消费，MCP 服务器定义形状相似但字段名不同（翻译即可，不必重写），hooks / 命令 / 子代理这类过程扩展完全不可移植。读完本课，你应能拿到任何一份已有插件就报出"哪部分直接复用、哪部分按表转换、哪部分按端重写"，并落出一份单仓多端的目录布局。
+
+边界：本课是阶段 1–6 的横向对照课，以对照表为主，不重复各端细节——SKILL.md 的编写规范见 [2.1 编写 Skills](?path=/docs/writing-skills--docs)，标准 mcp.json 与清单见 [1.2](?path=/docs/plugin-manifest--docs) 与 [2.2 接入 MCP](?path=/docs/mcp-servers--docs)，各客户端的完整行为见 3.1–6.3 各课；本地调试与一致性测试属 [7.2](?path=/docs/debugging-conformance--docs)，分发渠道属 [7.3](?path=/docs/distribution-versioning--docs)，密钥与审批红线属 [7.4](?path=/docs/security-permissions--docs)。生态快照会过时，支持状态以 agent-plugins.org 与各家官方文档为准。
+
+```mermaid
+flowchart LR
+  R["同一份仓库<br/>skills · mcp · 清单 · 扩展"]
+  R --> A["Codex<br/>plugin.json + skills/ + mcp.json<br/>（+ .codex-plugin 叠加层）"]
+  R --> B["Claude Code<br/>.claude-plugin/ 清单 + .claude/skills<br/>（不识别 .agents/skills）"]
+  R --> C["OpenCode<br/>opencode.json plugins + .opencode/<br/>（兼容 .claude/skills、.agents/skills）"]
+  R --> D["pi<br/>.pi/ + .agents/skills<br/>（package.json 的 pi 键分发）"]
+```
+
+四层速判表（本课全部结论的回查入口）：
+
+| 层 | 载体 | 四端互通情况 | 迁移动作 |
+| --- | --- | --- | --- |
+| 内容层：技能 | SKILL.md（agentskills.io） | 四端全部实现或兼容 | 复用同一份，按各端路径放置 |
+| 清单层：插件身份 | `plugin.json`（插件根） | 仅 Codex 原生消费标准清单 | 各端另写自有清单，多清单并存 |
+| MCP 层：服务器定义 | `mcpServers` 条目 | 形状相似、字段名与语法不同 | 按字段映射表手写转换 |
+| 过程层：行为扩展 | hooks、命令、子代理、扩展 API | 不可移植（各家 API 完全不同） | 按端重写或放弃 |
+
+## 可移植分层判断
+
+判断方法：拿到一份插件，逐层问"这份内容换一个客户端还认识吗"。分层的依据是内容与客户端运行时的耦合度——这正是 [1.1 生态全景](?path=/docs/agent-plugin-ecosystem--docs) 的"组件内容可移植，装载行为客户端自定"在多端场景下的展开：
+
+- **内容层互通。** SKILL.md 是纯文本加约定目录，Agent Skills 规范（agentskills.io）被四端同时实现或兼容：Codex 声明支持，Claude Code 遵循该标准并做专有扩展，OpenCode 与 pi 都兼容标准发现路径。这是唯一"写一次、四端用"的层，前提是 frontmatter 只用标准字段（见下文技能字段的跨端边界）。
+- **清单层单端。** `plugin.json` 描述"这个包是谁、组件在哪"，与各端装载模型强耦合：只有 Codex 按 agent-plugins.org 官方实现消费它；Claude Code 未采用标准（官方文档无提及），OpenCode 与 pi 未原生支持（OpenCode 的支持请求 [issue #40993](https://github.com/anomalyco/opencode/issues/40993) 开放中）。其余三端各用自有清单，见插件清单对照。
+- **MCP 层翻译。** 标准 `mcp.json` 与四端各自的 MCP 配置讲的是同一组概念——服务器名、传输、启动命令或 URL、环境变量、请求头——但包装层级、字段名与变量语法各家不同（`env` vs `environment`、`stdio` vs `local`、`http_headers` vs `headers`）。迁移是"翻译"不是"重写"，人工映射成本低，见 MCP 配置对照。
+- **过程层重写。** hooks、斜杠命令、子代理、extensions API 深度绑定各家运行时：Claude 的 hooks.json 事件协议（[4.3](?path=/docs/claude-hooks-subagents--docs)）、OpenCode 的 JS 插件 V2 hook（[5.3](?path=/docs/opencode-plugins--docs)）、pi 的 TypeScript extension（[6.2](?path=/docs/pi-extensions--docs)）、Codex 的 `com.openai` 扩展（[3.2](?path=/docs/codex-plugins--docs)）彼此没有共同形状，跨端即重写。
+
+## Skills 路径映射
+
+### 各端发现路径
+
+同一份技能在各端的发现位置（完整行为见各端课程：[3.1](?path=/docs/codex-skills--docs)、[4.1](?path=/docs/claude-skills--docs)、[5.1](?path=/docs/opencode-config-mcp--docs)、[6.1](?path=/docs/pi-config-skills--docs)）：
+
+| 客户端 | 项目 / 仓库级 | 用户级 | 其他发现位 |
+| --- | --- | --- | --- |
+| 标准（Agent Plugins 插件） | 插件根 `skills/`（固定发现位，随插件装载） | — | 客户端只扫描 `skills/` 直接子目录，不向更深层递归 |
+| Codex | `.agents/skills`（从 `$CWD` 逐级向上到仓库根） | `~/.agents/skills` | 管理员 `/etc/codex/skills`；插件包内 `skills/` |
+| Claude Code | `.claude/skills`（含嵌套 `<subdir>/.claude/skills`） | `~/.claude/skills` | 企业受管 skills；插件 `<plugin>/skills/`；claude.ai 同步 |
+| OpenCode | `.opencode/skills`；兼容 `.claude/skills`、`.agents/skills` | `~/.config/opencode/skills`；兼容 `~/.claude/skills`、`~/.agents/skills` | `skills` 配置键可追加目录与 catalog URL |
+| pi | `.pi/skills/`；兼容 `.agents/skills/` | `~/.pi/agent/skills/`；兼容 `~/.agents/skills/` | 包内 `skills/`；`skills` 设置数组可追加目录 |
+
+两条使用判断：
+
+- **优先固有路径，兼容路径是复用入口。** OpenCode 明确了优先级：`skills` 配置条目 → 项目 `.opencode/skills` → 全局 → `.agents/skills` → `.claude/skills` → 内置；兼容路径排在固有路径之后，同名技能后注册的生效。
+- **标准插件位与散装技能位是两回事。** `skills/` 只有在"作为插件被装载"时才被扫描（当前四端中即 Codex）；`.agents/skills` 是无插件的技能发现路径。同一份技能可以两处都放，覆盖两种消费方式。
+
+### 单仓多端的共同交集
+
+`.agents/skills`（含用户级 `~/.agents/skills`）被 **Codex、pi、OpenCode 三家同时识别**——三家都兼容 agentskills.io 的标准位置；**Claude Code 不识别**，它的发现路径只有 `.claude` 系与插件。由此得到单仓多端的关键落点：
+
+- 只面向 Codex / pi / OpenCode 的技能库：直接放 `.agents/skills`，一份目录三端生效，无需复制或链接。
+- 要把 Claude Code 拉进来：技能本体仍是同一份，但 Claude Code 侧要单独接线——复制或链接到 `.claude/skills`（Codex 官方文档明确技能扫描支持 symlink；pi 与 OpenCode 对 symlink 的行为未在文档声明，以实测为准），或把技能打进 Claude 插件的 `skills/`（见 [4.2](?path=/docs/claude-plugins--docs)）。
+- 反向也成立：OpenCode 兼容 `.claude/skills`，所以面向 Claude Code 维护的技能目录，OpenCode 用户无需任何改动。
+
+## 插件清单对照
+
+五端"插件身份"的声明方式（标准清单见 [1.2](?path=/docs/plugin-manifest--docs)，各端细节见 [3.2](?path=/docs/codex-plugins--docs)、[4.2](?path=/docs/claude-plugins--docs)、[5.3](?path=/docs/opencode-plugins--docs)、[6.3](?path=/docs/pi-mcp-packages--docs)）：
+
+| 客户端 | 清单 | 位置 | 关键规则 |
+| --- | --- | --- | --- |
+| 标准（agent-plugins.org） | `plugin.json` | 插件根 | `$schema` 与 `name` 必填；封闭 schema，顶层限十个字段；专有数据只能进 `extensions` 或命名空间目录 |
+| Codex | `plugin.json` + `.codex-plugin/plugin.json` 叠加层 | 插件根 + 子目录 | `extensions."com.openai"`（object）整体取代叠加层，不合并；叠加层仅在该字段缺省时读取；市场在 `.agents/plugins/marketplace.json`；桌面端兼容读取 `.claude-plugin/marketplace.json` |
+| Claude Code | `.claude-plugin/plugin.json`（清单本身可选） | 插件根下的子目录 | 存在时 `name` 必填，为全部组件加命名空间前缀；字段是自有体系（`userConfig`、`dependencies`、`mcpServers` 等）；市场在 `.claude-plugin/marketplace.json` |
+| OpenCode | 无插件清单 | — | `opencode.json` 的 `plugins` 数组声明 npm 包、Git 规格或本地目录；`.opencode/plugins/` 自动发现 `.ts` / `.js` 文件 |
+| pi | `package.json` 的 `pi` manifest 键 | 包根 | 经 `pi install` 从 npm / git / 本地路径分发；无 `pi` 键时按约定目录（`extensions/`、`skills/`、`prompts/`、`themes/`）发现 |
+
+清单层的现实是**一个仓库多份清单并存**：标准清单与各端清单互斥性为零——Codex 读根 `plugin.json`，Claude Code 读 `.claude-plugin/`，OpenCode 读 `opencode.json`，pi 读 `package.json`，各读各的、互不干扰。唯一的替换关系在 Codex 内部：根清单的 `extensions."com.openai"` 取代 `.codex-plugin` 叠加层。专有数据的标准承载位（反向域名 `extensions` 字段与同名目录）见 [2.3 客户端扩展](?path=/docs/client-extensions--docs)。
+
+## MCP 配置对照
+
+### 字段映射
+
+同一台服务器在五份配置里的字段对照（"—"表示该端未提供此字段；标准侧见 [2.2](?path=/docs/mcp-servers--docs)，各端见 [3.3](?path=/docs/codex-config-mcp--docs)、[4.4](?path=/docs/claude-mcp-settings--docs)、[5.1](?path=/docs/opencode-config-mcp--docs)、[6.3](?path=/docs/pi-mcp-packages--docs)）：
+
+| 概念 | 标准 `mcp.json` | Codex `config.toml` | Claude Code `.mcp.json` | OpenCode `opencode.json` | pi `mcp.json` |
+| --- | --- | --- | --- | --- | --- |
+| 顶层包装 | `mcpServers.<名>` | `[mcp_servers.<名>]` | `mcpServers.<名>` | `mcp.servers.<名>` | `mcpServers.<名>` |
+| 传输声明 | `type`: `stdio` / `streamable-http` / `sse` | 无 `type` 键，按 `command` / `url` 区分 | `type`: `stdio` / `http`（别名 streamable-http）/ `sse` / `ws` | `type`: `local` / `remote` | `type` 可选（`stdio` / `http` / `streamable-http`）：省略时按 `command` / `url` 推断，`sse` 被拒绝 |
+| stdio 命令 | `command`（单个可执行） | `command` | `command` | `command`（数组：命令与参数一体） | `command`（单个可执行） |
+| 参数 | `args` | `args` | `args` | 并入 `command` 数组 | `args` |
+| 环境变量 | `env` | `env`；另有 `env_vars` 按名转发 | `env` | `environment` | `env` |
+| 工作目录 | `cwd` | `cwd` | — | `cwd` | `cwd` |
+| 远程端点 | `url` | `url` | `url` | `url` | `url` |
+| 请求头 | `headers` | `http_headers` / `env_http_headers` | `headers` | `headers` | `headers` |
+| Bearer 凭据 | 远程 `headers` 禁止内嵌凭证 | `bearer_token_env_var` | `${VAR}` 展开进 `headers` / `headersHelper` / `oauth` | `{env:VAR}` 进 `headers` / `oauth`（设 `false` 关自动 OAuth） | `${VAR}` / `!command` 进 `headers` / `oauth` |
+| 变量引用语法 | `${PLUGIN_ROOT}` / `${PLUGIN_DATA}`（仅在 `args`、`env` 值、`cwd` 展开） | TOML 直接读本机环境（`env_vars` 白名单转发） | `${VAR}` / `${VAR:-default}` | `{env:VAR}` / `{file:path}` | `${VAR}` / `!command` |
+
+### 同一台服务器的五端写法
+
+以同一台 stdio 服务器为例，五行配置讲的是同一件事，差异集中在包装层级与 `command` 形态：
+
+```json
+// 标准 mcp.json（插件根；Codex 作为插件消费）
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "context7": { "type": "stdio", "command": "npx", "args": ["-y", "@upstash/context7-mcp"] }
+  }
+}
+```
+
+```toml
+# Codex：config.toml（用户级 ~/.codex/ 或项目 .codex/）
+[mcp_servers.context7]
+command = "npx"
+args = ["-y", "@upstash/context7-mcp"]
+```
+
+```json
+// Claude Code：项目根 .mcp.json
+{
+  "mcpServers": {
+    "context7": { "type": "stdio", "command": "npx", "args": ["-y", "@upstash/context7-mcp"] }
+  }
+}
+```
+
+```jsonc
+// OpenCode：opencode.json（注意 command 是数组）
+{
+  "mcp": {
+    "servers": {
+      "context7": { "type": "local", "command": ["npx", "-y", "@upstash/context7-mcp"] }
+    }
+  }
+}
+```
+
+```json
+// pi：~/.pi/agent/mcp.json（用户级）或 .pi/mcp.json（项目级）
+{
+  "mcpServers": {
+    "context7": { "command": "npx", "args": ["-y", "@upstash/context7-mcp"] }
+  }
+}
+```
+
+`stdio` + `command` + `args` + `env` 这组字段在五端几乎同名，转换基本是搬运；显式差异只有三处——顶层包装（`mcp.servers` vs `mcpServers` vs `[mcp_servers]`）、OpenCode 的 `command` 数组、`type` 的显隐性。远程服务器的差异更大，集中在鉴权通路与 SSE 支持：
+
+| 关注点 | 标准 | Codex | Claude Code | OpenCode | pi |
+| --- | --- | --- | --- | --- | --- |
+| 鉴权通路 | `headers`（禁内嵌凭证） | `bearer_token_env_var` / OAuth | `headers` + `${VAR}` / `headersHelper` / OAuth | `headers` + `{env:VAR}` / OAuth | `headers` + `${VAR}` / `!command` / OAuth |
+| SSE | `sse` 变体（旧版 HTTP+SSE，可选） | 不支持（仅 stdio 与 Streamable HTTP） | 支持 `sse` 但已弃用（另有 `ws`） | 无独立 SSE 类型（`remote` 走 HTTP(S)） | 拒绝 `sse` 配置 |
+
+仅支持 SSE 的服务器：面向 pi 必须改用其 streamable HTTP 端点；面向 Codex 同样无 SSE 可用。
+
+## 技能字段的跨端边界
+
+内容层"四端互通"有一个前提：SKILL.md 的 frontmatter 用什么字段。规范（agentskills.io）只有六个字段——`name`、`description` 必填，`license`、`compatibility`、`metadata`、`allowed-tools`（实验性）可选，其中 `metadata` 是标准的自定义元数据入口（键值都必须是字符串，建议键名足够独特）。完整写法见 [2.1 编写 Skills](?path=/docs/writing-skills--docs)。
+
+跨端分发时对专有字段的判断：
+
+- **Claude 的专有键不进标准 schema。** `when_to_use`、`paths`、`argument-hint`、`model`、`context` 等（完整清单见 [4.1](?path=/docs/claude-skills--docs)）是 Claude Code 的 frontmatter 扩展；Agent Skills 规范不定义未知字段的处理方式，各客户端自行决定——支持它的会使用，不支持的可能忽略，也可能报错。
+- **校验器不判违规，只给建议。** 官方校验器 `skills-ref validate` 对非规范字段不判不合规，只给可移植性建议——所以"能过校验"不等于"跨端安全"。
+- **实操结论：跨端技能只用六个标准字段。** 触发语境写进 `description`（它本来就承担"做什么 + 何时用"；Claude 侧 `description` 加 `when_to_use` 合计截断 1536 字符，两者本就是同一个触发面）。确需 Claude 专有行为时，接受"仅 Claude 端生效"，或为 Claude 单独维护副本。`metadata` 可以放各家约定读取的自有标记，但值必须是字符串。
+
+## 迁移策略
+
+### 官方迁移路径
+
+- **agentplugins/agent-plugins-example** 是官方示例与迁移指南仓库：根 `plugin.json` 加技能 `skills/migrate-agent-plugin/`（SKILL.md 正文承载完整迁移工作流，`references/` 下有 client-extensions.md、migration-guide.md、validation-checklist.md 三份参考），README 给出增量迁移五步（见下文迁移动作核对单）。
+- **Codex 的官方兼容面：** ChatGPT / Codex 桌面端兼容读取 `$REPO_ROOT/.claude-plugin/marketplace.json` 作为 legacy 兼容市场——同一个仓库可以同时给 Claude Code 用户提供市场入口（见 [3.2](?path=/docs/codex-plugins--docs)）。
+- **标准侧的扩展出口：** 为特定客户端加行为时，用反向域名扩展（`extensions` 字段或同名目录）承载，不破坏可移植契约（见 [2.3](?path=/docs/client-extensions--docs)）。
+
+### 多清单并存的仓库组织
+
+单仓多端不追求"一份清单通吃"，而是**可移植核心在根、各端叠加目录挂两侧**：
+
+```text
+my-plugin/
+├── plugin.json              # 标准清单：Codex 消费（可移植核心）
+├── skills/                  # 技能本体：可移植公共层
+├── mcp.json                 # 标准 MCP 声明：Codex 消费
+├── .codex-plugin/
+│   └── plugin.json          # Codex 兼容叠加层（存量写法；新包优先 extensions."com.openai"）
+├── .claude-plugin/
+│   ├── plugin.json          # Claude Code 清单（组件指向仓库根目录）
+│   └── marketplace.json     # Claude Code 市场（Codex 桌面端也兼容读取）
+├── .claude/                 # Claude 专有：skills、hooks 等（按需）
+├── .opencode/               # OpenCode 专有：plugins、commands 等（按需）
+├── .agents/
+│   └── skills/              # 三端共同交集：与 skills/ 保持同一份内容
+└── package.json             # pi 包：pi manifest 键（按需）
+```
+
+组织原则四条：
+
+1. **根部只放可移植核心**（`plugin.json` + `skills/` + `mcp.json`）——它同时就是 Codex 的插件包，加上叠加目录即可被官方示例仓库描述的流程直接验证。
+2. **各端专有目录作为叠加层**：`.claude-plugin/`（配套 `.claude/`）、`.codex-plugin/`、`.opencode/`、pi 的 `package.json`。清单互不干扰、各读各的，删掉任何一个叠加层都不影响其余端。
+3. **技能真源二选一，另一处保持同步**：选 `.agents/skills`（三端交集）或标准插件位 `skills/` 为唯一真源，另一处复制或链接同步；symlink 除 Codex 明确支持扫描外，pi 与 OpenCode 未在文档声明，以实测为准。
+4. **pi 生态已出现多清单并存的包**：`plugin.json`、`.claude-plugin/`、`.codex-plugin/` 同仓的 npm 包（见 [6.3](?path=/docs/pi-mcp-packages--docs)）——清单只是各家入口，分发渠道才是包的载体（渠道比较属 [7.3](?path=/docs/distribution-versioning--docs)）。
+
+### 迁移动作核对单
+
+官方示例仓库给出的增量迁移五步，每步都可独立验证：
+
+1. 加根 `plugin.json` 并校验，**不删除现有平台文件**——原有各端配置照常工作。
+2. 把可复用技能移或复制进 `skills/<skill-name>/SKILL.md`。
+3. 把可移植的 MCP 服务器转成根 `mcp.json`，**显式写传输类型**（按上文 MCP 字段映射表逐台转换）。
+4. hooks、agents、commands、LSP、UI、市场元数据**留在客户端扩展目录或该平台要求的兼容包里**——不要塞进标准清单顶层（封闭 schema 会报告并忽略未知顶层字段）。
+5. 先测试可移植核心与每个客户端包，再删除遗留文件。
+
+## 最佳实践
+
+- **以 skills 为公共层组织仓库。** 技能本体一份真源（位置选 `.agents/skills` 或标准 `skills/`，另一处同步），清单与 MCP 按端接线；内容层是唯一值得投入"写一次"的层。
+- **清单宁多勿混。** 根部标准清单加各端自有清单并存，互不干扰；不把专有字段塞进标准清单顶层，也不指望其他客户端读 `plugin.json`。
+- **MCP 按映射表手写、逐台验证。** 转换后用各端命令核对连接：`codex mcp list`、`claude mcp list`、`opencode mcp list`、`pi mcp list`；转换中最容易错的是 OpenCode 的 `command` 数组与各端的变量语法。
+- **跨端技能只用标准 frontmatter。** `when_to_use` 这类专有键在别的端没有承诺；触发语境写进 `description`，确需专有行为就接受单端生效或单独维护副本。
+- **过程扩展默认不迁，最后才做。** 迁移顺序按层排：先内容层与 MCP 层（翻译成本低、收益即时），hooks / 命令 / 子代理按端重写放最后——多数场景里放弃比重写更划算。
+- **新写 Codex 插件用 `extensions."com.openai"`。** `.codex-plugin` 叠加层是存量兼容面，新包不要依赖它（两种来源并存时叠加层不生效）。
+
+## 常见问题
+
+- 技能放在 `.agents/skills`，Claude Code 看不到
+  Claude Code 不扫描 `.agents/skills`，它的发现路径只有 `.claude` 系与插件。复制或链接到 `.claude/skills`，或把技能打进 Claude 插件的 `skills/`。反向不需要动：OpenCode 兼容 `.claude/skills`，pi 与 OpenCode 兼容 `.agents/skills`。
+- 想用一份 `mcp.json` 通吃四端
+  不成立。只有 Codex（作为插件组件）消费标准 `mcp.json`；Claude Code 的 `.mcp.json`、OpenCode 的 `opencode.json`、pi 的 `mcp.json` 都是自有格式。顶层包装与字段名不同（`mcp.servers` vs `mcpServers`、`environment` vs `env`、`command` 数组 vs 单命令），按字段映射表逐台转换，再用各端 `list` 命令验证。
+- 把 `hooks` 写进根 `plugin.json` 后被忽略或校验报错
+  标准清单是封闭 schema：未知顶层字段被报告并忽略，客户端不得赋予语义。hooks 这类过程扩展走 `extensions` 命名空间目录（如 `com.example.client/hooks/`）或各端自有位置（Claude 的 `.claude/`、OpenCode 的 `.opencode/`、pi 的 extensions 文件）。
+- 改了 `.codex-plugin/plugin.json` 但 Codex 不生效
+  根清单的 `extensions."com.openai"`（object 形式）存在时**整体取代**叠加层，两者不合并；删掉该字段叠加层才被读取。新建插件应优先用 `extensions."com.openai"`，叠加层留给存量包。
+- OpenCode 里照抄其他端的 `command` 写法，服务器起不来
+  OpenCode 的 local 条目 `command` 是**数组**（命令与参数一体），不是单命令加 `args`；从其他端迁移时把 `command` 与 `args` 合并成一个数组，`env` 改名 `environment`，`${VAR}` 换成 `{env:VAR}`。
+- pi 接不上仅支持 SSE 的服务器
+  pi 不支持 SSE 传输，`"sse"` 配置直接被拒绝（`type` 可省略、按字段推断，但推断不出 SSE）；改用该服务器的 streamable HTTP 端点（常见路径是 `/mcp` 而非 `/sse`）。Codex 同样没有 SSE，两端都要走这条转换。
+
+## 总结回顾
+
+摘要：
+
+多客户端兼容按四层判断，而不是按客户端一刀切。内容层：SKILL.md 遵循 agentskills.io，四端全部实现或兼容，是唯一写一次四端用的层，前提是 frontmatter 只用六个标准字段——Claude 的 `when_to_use` 等专有键不进标准 schema，未知字段的处理由各客户端自定，校验器只建议不判违规。路径上，`.agents/skills`（含用户级）是 Codex、pi、OpenCode 三家的共同交集，Claude Code 不识别、需复制链接到 `.claude/skills` 或走插件打包。清单层：标准 `plugin.json`（`$schema` + `name` 必填、封闭 schema）只有 Codex 消费，Codex 另有 `.codex-plugin` 叠加层（被 `extensions."com.openai"` 整体取代、不合并）；Claude Code 用可选的 `.claude-plugin/plugin.json`（存在时 `name` 必填）加 `marketplace.json`；OpenCode 无插件清单（`opencode.json` 的 `plugins` 数组加自动发现目录）；pi 用 `package.json` 的 `pi` manifest 键。MCP 层是翻译不是重写：五份配置同讲"名字 + 传输 + 命令/URL + 环境变量 + 请求头"，差异集中在顶层包装（`mcp.servers` / `mcpServers` / `[mcp_servers]`）、OpenCode 的 `command` 数组、`type` 的显隐性、鉴权通路与 SSE 支持（Codex 与 pi 无 SSE）。迁移按官方增量五步走：加标准清单不删旧文件 → 收拢 skills → 转换 mcp.json 并显式写传输 → 过程扩展留在各端 → 全部验证后再清理；仓库组织是可移植核心在根、各端叠加目录并存，技能真源一处、他处同步。
+
+一句话：
+
+> 一份插件的跨端成本不取决于"支不支持插件"，取决于内容在哪一层：skills 复制即用，MCP 按表翻译，清单与过程扩展按端各写。
+
+知识要点：
+
+- 四层可移植判断分别是什么？每层的迁移动作是什么？
+- 同一份 SKILL.md 在四端各放哪些路径？哪条路径是 Codex、pi、OpenCode 的共同交集，哪家不识别？
+- 五份插件清单各在哪里、必填什么字段、专有数据放哪？Codex 的叠加层与 `extensions."com.openai"` 是什么关系？
+- 同一台 stdio MCP 服务器在五端各怎么写？差异集中在哪三处？远程服务器的差异又在哪两点？
+- 跨端 SKILL.md 能用哪些 frontmatter 字段？专有键在别的端会有什么后果？
+- 官方迁移指南的增量五步是什么？多清单并存的仓库怎么组织、技能真源怎么选？
+
+## 参考资料
+
+- [Agent Plugins 插件作者指南：构建插件](https://agent-plugins.org/plugin-authors/build-an-agent-plugin.md)
+- [agentplugins/agent-plugins-example（官方示例与迁移指南）](https://github.com/agentplugins/agent-plugins-example)
+- [Agent Plugins Compatible Clients](https://agent-plugins.org/compatible-clients)
+- [插件作者指南：客户端扩展](https://agent-plugins.org/plugin-authors/client-extensions.md)
+- [Agent Skills 规范](https://agentskills.io/specification)
+- [Build skills — Codex 官方文档](https://learn.chatgpt.com/docs/build-skills)
+- [Build plugins — OpenAI 开发者文档（.codex-plugin 与市场打包）](https://developers.openai.com/plugins/build/plugins)
+- [Extend with MCP — Codex 官方文档](https://learn.chatgpt.com/docs/extend/mcp)
+- [Claude Code Skills 文档](https://code.claude.com/docs/en/skills.md)
+- [Claude Code 插件清单参考](https://code.claude.com/docs/en/plugins/manifest-reference.md)
+- [Claude Code MCP 文档](https://code.claude.com/docs/en/mcp.md)
+- [MCP Servers — OpenCode 官方文档](https://docs.opencode.ai/docs/mcp-servers/)
+- [Agent Skills — OpenCode 官方文档](https://docs.opencode.ai/docs/skills/)
+- [Plugins — OpenCode 官方文档](https://opencode.ai/docs/plugins/)
+- [Skills — pi 官方文档](https://pi.dev/docs/latest/skills)
+- [MCP — pi 官方文档](https://pi.dev/docs/latest/mcp)
+- [Packages — pi 官方文档](https://pi.dev/docs/latest/packages)

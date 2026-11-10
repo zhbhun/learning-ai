@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "filesystem-tools": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "${PLUGIN_DATA}/workspace"],
+      "env": { "NODE_ENV": "production" },
+      "cwd": "${PLUGIN_ROOT}"
+    },
+    "deploy-api": {
+      "type": "streamable-http",
+      "url": "https://deploy.example.com/mcp",
+      "headers": { "X-Tenant": "public-tenant" }
+    }
+  }
+}

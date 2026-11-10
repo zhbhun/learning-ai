@@ -1,0 +1,179 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="debugging-conformance" title="工程化进阶/调试与一致性" name="Docs" />
+
+# 调试与一致性
+
+[7.1 多客户端兼容](?path=/docs/multi-client-portability--docs) 讲了插件跨端"长什么样"，本课回答反过来的一半问题：装好了却没按预期跑起来，怎么定位。核心判断是**先分失败层级，再进客户端**——同一个"插件没生效"，落在清单层是整个插件消失，落在 MCP 文件层是技能还在而 MCP 全禁，落在组件层只缺一个技能或一台服务器。先按速判表把现象归层，再带着明确的预期去客户端确认装载，最后才谈日志与重载。读完本课，你应能对任何一次"没生效"说出失败在哪一层、影响范围多大、下一步跑哪条命令。
+
+边界：清单与 MCP 的失败边界规则本体已在 [1.2 plugin.json](?path=/docs/plugin-manifest--docs) 与 [2.2 接入 MCP](?path=/docs/mcp-servers--docs) 逐条讲过，本课只从排障视角回顾；各端命令的行为细节见 3.2–6.3 各端课程；分发与版本属 [7.3](?path=/docs/distribution-versioning--docs)，密钥、审批与沙箱属 [7.4 安全与权限](?path=/docs/security-permissions--docs)。
+
+```mermaid
+flowchart LR
+  S["现象<br/>插件没出现 · 组件缺失 · 工具不可用"] --> L["第一步：分层<br/>失败层级速判表"]
+  L --> V["标准层校验<br/>skills-ref · conformance"]
+  V --> C["装载层确认<br/>validate · list / 面板 · /mcp"]
+  C --> R["运行层<br/>重载 · 缓存 · 日志 · 信任拦截"]
+```
+
+失败层级速判表（本课全部结论的回查入口；规则出处见下一节）：
+
+| 现象 | 失败层级 | 影响范围 | 第一步动作 |
+| --- | --- | --- | --- |
+| 插件在客户端里完全不存在 | 清单层（致命） | 整个插件：不发现、不执行任何组件 | 离线校验清单；Codex 先查市场条目是否解析成功 |
+| 技能在、MCP 全部缺失（同一插件） | MCP 文件层 | 该插件 MCP 全禁，skills / extensions 照常 | 查 `mcp.json` 顶层结构（`$schema`、`mcpServers`） |
+| 某台服务器缺失，其余正常 | MCP 条目层 | 仅该条目被跳过 | 查该条目字段、传输支持、连接错误 |
+| 某个技能缺失，其余正常 | 组件隔离层 | 仅该技能被跳过 | `skills-ref validate` 该技能目录 |
+| 提示"未知字段"但插件可用 | 非致命（报告并忽略） | 仅报告，插件照常加载 | 确认无语义后删除，或移入 `extensions` |
+| 各端自有规则报错（未知键、信任拦截） | 客户端自有层 | 各端自定 | 进本课对应端的小节查 |
+
+## 失败层级
+
+判断方法：先问"客户端在哪个阶段停的手"。规范规定的装载时序是**先校验清单、后发现组件**——这正是致命判定能拦截整个插件的原因：清单都过不了，客户端根本不会去碰 `skills/` 与 `mcp.json`。各层规则与行为（完整规则见 [1.2](?path=/docs/plugin-manifest--docs) 与 [2.2](?path=/docs/mcp-servers--docs)）：
+
+| 层级 | 触发条件（高频） | 客户端行为 |
+| --- | --- | --- |
+| 清单层 | `plugin.json` 任何致命 schema 违规：缺 `$schema` / `name`、`name` 格式违规、`author` 多出子字段、不识别的 schema 版本、不是合法 JSON | 拒绝整个插件，不发现、不执行任何组件 |
+| 清单层（非致命） | 未知顶层字段；`extensions` 的值不是对象 | 报告并忽略，插件其余部分照常加载 |
+| MCP 文件层 | `mcp.json` 不是合法 JSON、顶层结构违规、`$schema` 不受支持或与 `plugin.json` 不一致 | 禁用该插件的全部 MCP；skills 等其他组件照常加载 |
+| MCP 条目层 | 条目违反闭合变体、`cwd` 越界、`env` 含保留变量键、客户端不支持该传输、启动 / 连接 / 认证 / 握手失败 | 仅跳过该条目，其余服务器照常；客户端应报告失败 |
+| 组件隔离层 | 技能不符合 Agent Skills 规范 | 跳过该技能，插件其余部分照常 |
+
+标准层判断完还没定位到，再过一遍**客户端自有层**——规范管不到的地方各端有自己的失败规则，典型三类：Claude Code 清单顶层的未知字段只是剥离加警告，但 `userConfig`、`lspServers` 等组件键**内部**的未知键会让插件加载失败（[4.2](?path=/docs/claude-plugins--docs)）；Codex 市场里解析失败的条目被直接跳过（[3.2](?path=/docs/codex-plugins--docs)）；pi 遇到项目目录未被 trust 时会**静默跳过**项目资源（[6.1](?path=/docs/pi-config-skills--docs)）。"配置文件明明在却不生效"，先怀疑这类静默拦截。
+
+## 标准层校验
+
+进客户端之前，有两类不依赖任何客户端、在哪都能跑的校验。它们回答的是两个不同的问题：`skills-ref` 回答"**这份技能本身合不合法**"，agent-plugins-conformance 回答"**这个客户端对规范支持得多全**"。都答不了"这个端会不会用它"——那是装载层确认（下一节）的事。
+
+### skills-ref 校验技能
+
+组件隔离层的技能缺失，先跑官方校验 CLI（[2.1](?path=/docs/writing-skills--docs) 已核实用法）：
+
+```bash
+skills-ref validate ./my-skill
+```
+
+两条使用边界，都来自规范侧的定位：
+
+- **校验器只实现规范规则**：六个标准 frontmatter 字段（`name`、`description` 必填）加目录约定，不含任何客户端私有扩展——Claude 的 `when_to_use`、`model` 等专有键不在它的规则里。
+- **对非规范字段不判违规，只给可移植性建议。** 所以"能过校验"不等于"跨端安全"（结论与字段取舍见 [7.1](?path=/docs/multi-client-portability--docs)）：校验通过只说明这份 SKILL.md 符合 agentskills.io 规范，客户端对未知字段的处理仍由各端自定。
+
+### agent-plugins-conformance 一致性测试
+
+写作时核实（2026-11-10，仓库 README）：这个套件**面向客户端实现**，定位是"Guided, evidence-based conformance checks for Agent Plugins clients"——以可安装的插件为 fixture，验证**客户端**对 Agent Plugins 规范的支持面与失败处理，而不是直接验证你自己的插件。对插件作者的价值在两处：检验你目标客户端（当前 CI 覆盖 Codex）的支持程度；用 recovery 与 invalid-mcp 两个 fixture 实证失败边界行为是否如 1.2 / 2.2 所述。报告只描述本次运行与覆盖的用例，**不是整客户端认证**。
+
+四个 fixture 各覆盖一个面向（装的是同一个 release tag 的插件）：
+
+| fixture 插件 | 覆盖内容 |
+| --- | --- |
+| `agent-plugins-conformance` | run-conformance 引导技能与 JSON 报告工具 |
+| `agent-plugins-conformance-core` | 技能发现、stdio MCP 行为；可选 Streamable HTTP 与 legacy HTTP+SSE 检查 |
+| `agent-plugins-conformance-recovery` | 客户端对无效配置的处理 |
+| `agent-plugins-conformance-invalid-mcp` | 一份合法技能搭配一份畸形 MCP 文档 |
+
+`invalid-mcp` 正是 [2.2](?path=/docs/mcp-servers--docs) 文件层失败隔离的可观察证据：畸形 MCP 文档应只禁用该插件的 MCP，合法技能照常可用；`recovery` 则验证无效配置是否按规范被报告并隔离。运行方式（仓库 README 给出的流程）：
+
+1. 前置：Node.js 22+（`node` 在 PATH 上），且 agent 能执行命令；打包好的插件无需构建或安装依赖。
+2. 从**同一 release tag** 经客户端的 Agent Plugins 支持安装所需插件。
+3. 对 agent 说：`Run the run-conformance skill from Agent Plugins Conformance and save the JSON report to /tmp/agent-plugins-conformance/report.json.`
+4. 可选的 HTTP 检查需先按 core fixture 的 "Optional HTTP Setup" 一节启动配套本地服务器；没启动时相关检查记 `not_verified`。
+
+结果是一份 JSON 报告；仓库 CI 用固定版本的 Codex 客户端在 Ubuntu 与 Windows 上回归。覆盖的边界（哪些检查被延后或省略）见仓库 `docs/coverage-limits.md`——读报告时先对照它，避免把"没测"当成"通过"。
+
+## 各客户端调试入口
+
+四端确认装载的入口分三类：**确认装载**（插件在不在、状态如何）、**查看 MCP**（服务器接上没有）、**校验与体检**（离线校验或成本读数）。改动怎么生效（热重载差异）统一放下一节。总对照表（细节见各端小节）：
+
+| 客户端 | 确认装载 | 查看 MCP | 校验与体检 |
+| --- | --- | --- | --- |
+| Codex | 会话内 `/plugins` 浏览器；`codex plugin marketplace list` | 会话内 `/mcp` | —（无官方校验命令；以 `codex --version` 与实际命令行为为准） |
+| Claude Code | `claude plugin list` / `claude plugin details`；会话内 `/plugin` | 会话内 `/mcp` | `claude plugin validate`；`/skill-doctor` |
+| OpenCode | `opencode plugin list`（`--builtin` 连内置） | `opencode mcp list` | `opencode plugin check`（过期检查） |
+| pi | `pi -e ./path.ts` 临时装载试验 | `pi mcp list`；会话内 `/mcp` | — |
+
+### Codex
+
+- **`/plugins` 浏览器**：会话内打开，插件按市场分组，Space 切换启停；安装与卸载都在这里（命令族没有安装子命令）。**安装后需开新会话**才生效；IDE 扩展不支持插件，用 Codex CLI 或 ChatGPT 桌面端（[3.2](?path=/docs/codex-plugins--docs)）。
+- **`codex plugin marketplace list`**：CLI 侧先确认市场注册成功，再进会话装插件；市场条目解析失败会被跳过，`list` 里看不到就是没注册上。
+- **`/mcp`**：确认插件带来的 MCP 服务器已接入。
+- **磁盘落点**：经市场安装的插件缓存在 `~/.codex/plugins/cache/<市场名>/<插件名>/<版本>/`，本地插件的版本号显示为 `local`——排查"运行到底是哪一份"先看这里。本地目录插件复制到 `$REPO_ROOT/plugins/`（仓库级）或 `~/.codex/plugins/`（个人级）后需重启 ChatGPT 桌面应用。
+- **`codex --version`**：插件能力演进快（第三方流传的引入版本号未能从官方 changelog 核实，见 [3.2](?path=/docs/codex-plugins--docs) 的不确定标注），判断本机能力以版本加实际命令行为为准。
+- 仓库级启停写在 `config.toml` 的 `[plugins."名字@市场"]` 的 `enabled`，停用不卸载；项目级配置仅对受信任项目加载（信任细节属 [7.4](?path=/docs/security-permissions--docs)）。
+
+### Claude Code
+
+- **`claude plugin validate <path>`**：离线校验插件清单、市场清单或组件目录（[4.2](?path=/docs/claude-plugins--docs)）。`--strict` 让警告也算失败，`--json` 出结构化结果；退出码 0 通过、1 失败（`--strict` 下警告也返回 1）、2 校验器自身出错。注意两点行为：不跟随 symlink、跳过插件根的 `SKILL.md`。
+- **`claude --plugin-dir ./my-plugin`**：免安装把本地目录当插件加载一个会话——改完即测，不污染 settings。`--plugin-dir` 属于 `claude` 启动命令，可重复传入多个目录，也接受插件目录的 `.zip` 包（另有 `--plugin-url` 从 URL 拉取）。管理端可用 `disableSideloadFlags` 设置禁用这两个旗标，`CLAUDE_CODE_PLUGIN_DIRS` 目录也可能被拒——本地装载不生效先查这两处。
+- **`claude plugin list`**：Version / Scope / Status 三列；`--json` 输出带 `errors`、`notes`、`errorDetails` 字段——**装载失败先看这里**。`claude plugin details <name>` 给组件清单与 token 成本。
+- **会话内**：`/plugin`（别名 `/plugins`、`/marketplace`，子命令含 `/plugin validate <path>`）管安装与启停；`/reload-plugins` 应用插件改动（`--force` 覆盖提示缓存失效）；`/mcp` 查 MCP 服务器状态（[4.4](?path=/docs/claude-mcp-settings--docs)）；`/reload-skills` 拾取新建的顶层技能目录（技能目录本身实时监视，见 [4.1](?path=/docs/claude-skills--docs)）；`/skill-doctor`（v2.1.252+）报告每个技能的上下文成本与使用频率，给技能瘦身前先看。
+- 边界：`/mcp` 与 `/reload-skills` 记录在 MCP 与 Skills 文档页而非插件 CLI 参考，跨版本可用性以会话内 `/help` 为准。
+
+### OpenCode
+
+- **`opencode plugin list`**：列出已装插件，`--builtin` 连内置插件一起看；`opencode plugin check` 检查过期包，`opencode plugin update` 刷新（[5.3](?path=/docs/opencode-plugins--docs)）。
+- **自动发现目录**：`.opencode/plugins/`（项目）与 `~/.config/opencode/plugins/`（全局）下的 `.ts` / `.js` 文件会被自动装载；`opencode.json` 的 `plugins` 数组同时是开关（`*`、`-id` 按序处理）——"装了却不跑"先确认没被数组规则排除。
+- **生效方式**：被监视的配置目录改动自动重载，`plugins` 数组改动本身会触发重载；改了未被监视的本地依赖文件则需要 `opencode service restart`。
+- **`opencode mcp list`**：CLI 侧确认 MCP 服务器在列。会话内热重载类命令未见官方文档记载，本文不作断言。
+
+### pi
+
+- **`/reload` 热重载**：自动发现位置（全局 `~/.pi/agent/extensions/` 与项目 `.pi/extensions/`）的扩展、技能、settings 与 MCP 改动后，交互会话里运行 `/reload`（[6.2](?path=/docs/pi-extensions--docs)、[6.1](?path=/docs/pi-config-skills--docs)）。流程是 `session_shutdown`（reason `reload`）→ 重载 → `session_start`（reason `reload`）；正在执行的 handler 会在旧调用帧里跑完，把 reload 当作 handler 的终点。
+- **`pi -e ./path.ts` 临时装载**：只对本次会话生效，快速试验用；`pi -e` 加载的文件改动**不走 `/reload`**，重启 pi。
+- **`/mcp`**：连接错误完整显示，失败的 stdio 服务器附 stderr 尾部——连接问题先看这里，再看日志。
+- **`pi mcp list`**：CLI 侧列出已配置服务器（[6.3](?path=/docs/pi-mcp-packages--docs)）。
+- **信任拦截**：项目 `.pi/` 里的资源要 project trust 之后才加载，`defaultProjectTrust` 为 `"never"` 时**静默跳过**——"配置明明在却不生效"先查这里（[6.1](?path=/docs/pi-config-skills--docs)）。
+
+## 改动生效与日志
+
+各端热重载差异决定"改完要不要重启"（下表只填已核实事实，未核实行为不填）：
+
+| 客户端 | 即时 / 自动生效 | 需手动动作 | 落盘可查 |
+| --- | --- | --- | --- |
+| Codex | —（热重载机制未核实） | 经市场安装的是缓存副本，更新后开新会话；本地目录插件重启桌面应用 | `~/.codex/plugins/cache/...` |
+| Claude Code | 技能目录实时监视，保存即生效 | `/reload-plugins`、`/reload-skills`；settings 键值改动需重启会话 | `claude plugin list --json` 的 `errors` / `errorDetails`；持久数据在 `~/.claude/plugins/data/<id>/` |
+| OpenCode | 被监视配置目录自动重载；`plugins` 数组改动触发重载 | 未监视的本地依赖改动：`opencode service restart` | `opencode plugin list` / `check` 输出 |
+| pi | —（改动后运行 `/reload`） | `/reload` 覆盖 extensions、skills、settings、MCP；`pi -e` 的改动重启 pi | `~/.pi/agent/mcp.log`（超 5 MB 轮转为 `mcp.log.1`） |
+
+排障时两条通用动作：先确认改动真的被客户端拿到了（对照上表重载或重启），再按开场速判表回到对应层级——多数"改了没用"是改动落在客户端没监视的文件上，少数是缓存副本没更新。信任与权限拦截的完整规则（pi 静默跳过、Codex 受信任项目、Claude project 审批与 sideload 禁用）属 [7.4 安全与权限](?path=/docs/security-permissions--docs)，本课只给入口。
+
+## 常见问题
+
+- 插件装了、面板里也在，技能和 MCP 工具却没出现
+  先让改动生效：Codex 开新会话、Claude Code `/reload-plugins`（或新会话）、pi `/reload`、OpenCode 确认自动重载或 `opencode service restart`。仍缺失再按速判表分层：MCP 全缺查 `mcp.json` 文件层，单台服务器缺查条目层（`/mcp` 看连接错误），单个技能缺跑 `skills-ref validate`。
+- `skills-ref validate` 或 `claude plugin validate` 通过，客户端里却不加载
+  校验器与装载器不同源。`skills-ref` 只实现规范规则，客户端私有扩展与端内规则不在其中，"能过校验"不等于"这个端会用"。Claude Code 侧还有层级差：顶层未知字段只是剥离加警告，组件键（`userConfig`、`lspServers` 等）内部的未知键会让插件加载失败——用 `claude plugin list --json` 的 `errors` / `errorDetails` 看装载结果，而不是只信 validate。
+- conformance 报告里出现 `not_verified`
+  可选 HTTP 检查没有运行：按 core fixture 的 "Optional HTTP Setup" 启动配套本地服务器后重跑。同时记住报告语义——它描述本次运行覆盖的用例（边界见仓库 `docs/coverage-limits.md`），不是整客户端认证；"某项没测"不能当成"支持"。
+
+## 总结回顾
+
+摘要：
+
+调试插件从分层开始：同一个"没生效"，落在清单层是整个插件消失，落在 MCP 文件层是技能在而 MCP 全禁，落在条目层或组件层只缺一台服务器或一个技能，各端自有层还有信任拦截与未知键两类静默失败。标准层校验分两件事：`skills-ref validate` 校验技能本身是否符合 agentskills.io 规范（只实现规范规则，对专有字段只建议不判违规）；agent-plugins-conformance 以四个插件 fixture 检验**客户端**的支持面与失败处理——装同一 release tag，用 run-conformance 技能产出 JSON 报告，可选 HTTP 检查需先起本地服务器，报告不是整客户端认证。装载层确认按端走命令：Codex 的 `/plugins` 与 `marketplace list`（缓存副本在 `~/.codex/plugins/cache/`，装完开新会话）、Claude Code 的 `claude plugin validate / list / details` 与 `--plugin-dir` 免安装加载（装载错误看 `list --json` 的 `errors`）、OpenCode 的 `plugin list / check`（被监视配置自动重载，其余 `service restart`）、pi 的 `/reload` 与 `pi -e` 临时装载（日志在 `~/.pi/agent/mcp.log`）。改完文件先对照各端热重载差异让它生效，再回速判表定位。
+
+一句话：
+
+> 先判断失败落在哪一层决定你能看到什么，再进客户端确认装载——校验器说合法不等于客户端会用。
+
+知识要点：
+
+- 失败层级速判表的六种现象分别落在哪一层、影响范围是什么？
+- `skills-ref validate` 校验什么、不校验什么？"能过校验"对跨端意味着什么？
+- conformance 套件测的是插件还是客户端？四个 fixture 各覆盖什么、怎么跑、`not_verified` 与"不是认证"怎么理解？
+- 四端各用什么命令确认插件装载与 MCP 状态？装载失败时各去哪里看错误？
+- 改了文件之后各端分别怎么让它生效？Codex 的缓存副本意味着什么？
+- 哪些静默拦截（信任、未知键、市场条目跳过）会造成"配置在却不生效"？
+
+## 参考资料
+
+- [agentplugins/agent-plugins-conformance（一致性测试套件，2026-11-10 核实）](https://github.com/agentplugins/agent-plugins-conformance)
+- [Claude Code 插件 CLI 参考（plugin CLI 与 --plugin-dir，2026-11-10 核实）](https://code.claude.com/docs/en/plugins/cli-reference.md)
+- [skills-ref 校验工具（agentskills/agentskills）](https://github.com/agentskills/agentskills)
+- [Build plugins — OpenAI 开发者文档（Codex 插件布局与市场打包）](https://developers.openai.com/plugins/build/plugins)
+- [Plugins — Codex 官方文档](https://learn.chatgpt.com/docs/plugins)
+- [Claude Code Skills 文档（/reload-skills、/skill-doctor）](https://code.claude.com/docs/en/skills.md)
+- [Claude Code MCP 文档（/mcp）](https://code.claude.com/docs/en/mcp.md)
+- [Plugins — OpenCode 官方文档](https://opencode.ai/docs/plugins/)
+- [Extensions — pi 官方文档](https://pi.dev/docs/latest/extensions)
+- [MCP — pi 官方文档](https://pi.dev/docs/latest/mcp)
+- [Configuration — pi coding-agent 文档（仓库原文，trust 与 /reload）](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/configuration.md)

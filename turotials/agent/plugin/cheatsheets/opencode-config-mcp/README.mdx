@@ -1,0 +1,403 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="opencode-config-mcp" title="OpenCode 客户端/OpenCode 配置与 MCP" name="Docs" />
+
+# OpenCode 配置与 MCP
+
+OpenCode 的行为配置集中在一份 `opencode.json`（或 `opencode.jsonc`）：配置文件按「全局 → 项目 → 系统级 → MDM 托管」的顺序合并，MCP 服务器在 `mcp` 键下接入，其工具自动以 `<服务器名>_*` 前缀暴露给模型。本课讲配置文件的模型与优先级、常用配置键、MCP 的 local/remote 完整配置，以及 AGENTS.md 指令加载。定位先说清：OpenCode 未原生支持 agent-plugins.org 标准（支持请求 [issue #40993](https://github.com/anomalyco/opencode/issues/40993) 开放中），扩展走自有 JS 插件体系；skills 层兼容开放路径。
+
+边界：agent 与 command 的定义属 [5.2 Agents 与 Commands](?path=/docs/opencode-agents-commands--docs)，JS 插件属 [5.3 JavaScript 插件](?path=/docs/opencode-plugins--docs)，MCP 传输协议语义见 [2.2 接入 MCP](?path=/docs/mcp-servers--docs)，SKILL.md 的编写规范见 [2.1 编写 Skills](?path=/docs/writing-skills--docs)。
+
+```mermaid
+flowchart TD
+  G["全局 ~/.config/opencode/<br/>opencode.json(c)"] --> M["合并"]
+  P["项目直置 opencode.json(c)<br/>cwd 向上逐级，远→近"] --> M
+  O["项目 .opencode/<br/>opencode.json(c)"] --> M
+  S["系统级 /etc/opencode 等"] --> M
+  X["MDM 托管 ai.opencode.managed<br/>最高优先级"] --> M
+  M --> E["生效配置<br/>mcp 服务器 · model · permissions"]
+```
+
+配置优先级（低 → 高；非冲突的设置跨层保留）：
+
+| 层级 | 位置 | 说明 |
+| --- | --- | --- |
+| 全局 | `~/.config/opencode/opencode.json(c)` | 个人默认，跨项目生效 |
+| 项目直置 | 项目根或任意上级目录的 `opencode.json(c)` | 团队共享；从当前目录向上逐级查找，远的先合并、近的后合并 |
+| 项目 `.opencode` | `.opencode/opencode.json(c)` | 覆盖所有直置配置 |
+| 系统级 | macOS `/Library/Application Support/opencode`、Linux `/etc/opencode`、Windows `%ProgramData%\opencode` | 机器级，覆盖以上全部；该目录还向所有用户加载 `agents/`、`commands/`、`skills/`、`plugins/` |
+| MDM 托管 | macOS 域 `ai.opencode.managed` | 最高优先级，用户与项目都无法覆盖 |
+
+`mcp` 下服务器条目的字段（逐字段讨论见 MCP 服务器配置）：
+
+| 字段 | 适用 | 必填 / 默认 | 说明 |
+| --- | --- | --- | --- |
+| `type` | 两者 | 必填 | `"local"`（stdio 子进程）或 `"remote"`（HTTP(S) 端点） |
+| `command` | local | local 必填 | 启动命令与参数数组，如 `["npx", "-y", "some-mcp"]` |
+| `url` | remote | remote 必填 | 服务器 URL |
+| `environment` | local | — | 注入服务器进程的环境变量对象 |
+| `cwd` | local | — | 进程工作目录；相对路径从 workspace 解析 |
+| `headers` | remote | — | 随请求发送的请求头；值支持 `{env:VAR}` |
+| `oauth` | remote | — | OAuth 配置对象；设 `false` 关闭自动 OAuth |
+| `enabled` | 两者 | — | 启动时是否启用（现行 `mcp.servers` 形态的 schema 用 `disabled`，见落差注记） |
+| `timeout` | 两者 | 默认 30000ms | 请求 / 工具调用超时（文档口径；现行 schema 为对象形式，见落差注记） |
+
+## 快速上手
+
+在项目根写一份最小配置，接入一个 local 服务器与一个 remote 服务器：
+
+```jsonc
+// opencode.json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "context7": { "type": "local", "command": ["npx", "-y", "@upstash/context7-mcp"] },
+      "acme": { "type": "remote", "url": "https://mcp.example.com/mcp" }
+    }
+  }
+}
+```
+
+1. `$schema` 一行让编辑器获得字段补全与校验；服务器名自取，用于引用与工具前缀。
+2. 核对服务器已被识别：
+
+```bash
+opencode mcp list
+```
+
+3. 启动 `opencode`：两个服务器的工具以 `<context7>_*` 与 `<acme>_*` 前缀进入模型可用工具，会话内正常提问即可触发调用。
+
+本课目录下的 `opencode.json` 是覆盖 permissions、instructions、skills、watcher、tool_output 等键的完整范例。
+
+## 配置文件与优先级
+
+配置的一切行为由「文件在哪、谁覆盖谁」决定。OpenCode 只认两种文件名：`opencode.json` 与 `opencode.jsonc`——JSONC 支持注释与尾逗号，两者等价，按位置分四类生效（表见开场）。
+
+### 文件位置与 $schema
+
+文件顶部加一行 `$schema`，编辑器即可按官方 schema 校验并补全：
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json"
+}
+```
+
+四类位置分别是全局（`~/.config/opencode/`）、项目（项目根直置或 `.opencode/` 两种放法）、系统级（每台机器一份）与 MDM 托管（macOS 受管偏好）。
+
+### 查找与合并顺序
+
+OpenCode 从当前目录向上查找到文件系统根，按顺序合并：
+
+- 直置 `opencode.json(c)`（不在 `.opencode/` 里的）从最远的目录到最近的目录依次合并——近的覆盖远的；
+- 随后按同样顺序合并各目录的 `.opencode/opencode.json(c)`——因此**每个发现的 `.opencode` 配置覆盖所有直置配置**；
+- 系统级配置覆盖以上全部，MDM 托管设置再覆盖系统级。
+
+官方示例（当前目录 `/home/user/projects/acme/packages/web`，低→高）：`~/.config/opencode/opencode.json` → `acme/opencode.json` → `acme/packages/web/opencode.json` → `/etc/opencode/opencode.json`。非冲突的设置跨文件保留。
+
+放置判断：想让仓库统一生效放仓库根直置文件；某个子包要局部覆盖就放该包目录；确需压过所有直置文件时才用 `.opencode/`。
+
+### 系统级与 MDM 托管
+
+- 系统级目录除 `opencode.json(c)` 外，还向该机器的**所有用户**加载 `agents/`、`commands/`、`skills/`、`plugins/` 目录——机器统一安装的组件放这里。
+- macOS 的 MDM 托管偏好使用域 `ai.opencode.managed`（plist 位于 `/Library/Managed Preferences/` 下），优先级高于系统级目录，用户与项目都无法覆盖。
+- 关键边界：**配置本身拦不住 provider、MCP 服务器、agent 或插件**——要真正禁用，用 `policies`；MDM 负责「强制下发」，policies 负责「拒绝使用」。
+
+### 变量替换
+
+配置的字符串值里可以引用两类外部值：
+
+- `{env:VARIABLE_NAME}`：读取环境变量，未设置时替换为空字符串；
+- `{file:path/to/file}`：读取文件内容，文件缺失时替换为空字符串；路径可相对配置文件所在目录、绝对路径或 `~/` 开头。
+
+官方示例集中在 API key、共享配置片段以及 MCP 的 `headers` 与 OAuth 字段；文档没有给出「支持替换的字段全集」清单，具体键不确定时以 `$schema` 校验与实测为准：
+
+```jsonc
+{
+  "mcp": {
+    "servers": {
+      "acme": {
+        "type": "remote",
+        "url": "https://mcp.example.com/mcp",
+        "headers": { "Authorization": "Bearer {env:ACME_MCP_TOKEN}" }
+      }
+    }
+  }
+}
+```
+
+## 常用配置键
+
+回查表（「—」表示官方未声明默认值；完整字段清单以 `$schema` 为准，其中还有 `share`、`lsp`、`timezone`、`enterprise` 等本课未展开的键）：
+
+| 键 | 默认 / 取值 | 说明 |
+| --- | --- | --- |
+| `$schema` | — | 校验与补全，指向 `https://opencode.ai/config.json` |
+| `model` | — | 默认模型，`provider/model` 格式；根级默认不能带 `#variant`（agent/command 可以） |
+| `default_agent` | — | 会话未选 agent 时的主 agent（如 `"build"`） |
+| `shell` | — | 交互 shell（如 `"/bin/zsh"`） |
+| `update` | 省略时 `"notify"` | `"disable"` / `"notify"` / `"auto"`；项目级取值被忽略 |
+| `permissions` | — | 有序工具权限规则 `{action, resource, effect}` |
+| `policies` | — | 有序 allow/deny 管控，覆盖 provider / tool / MCP / skills / plugins |
+| `mcp` | — | MCP 服务器接入（见下文专节） |
+| `agents` / `commands` | — | agent 与命令定义（见 5.2） |
+| `plugins` | — | 插件声明，包名或 `{package, options}`（见 5.3） |
+| `providers` | — | 模型覆盖：`limit.context` / `limit.output`、settings、headers、`transport: "websocket"` |
+| `instructions` | — | 额外指令文件、glob、URL（见 AGENTS.md 一节） |
+| `references` | — | 命名外部上下文：本地 `path` 或 Git `repository`（可选 `branch`） |
+| `skills` | — | 额外技能目录 / HTTP catalog URL（见 Skills 一节） |
+| `compaction` | `auto` 默认 `true` | 上下文压缩：`keep.tokens`、`buffer`（如 `"15%"` 表示为上下文窗口保留的空闲比例） |
+| `formatter` | — | `true` 启用内置 formatter（write / edit / patch 之后运行） |
+| `tool_output` | `max_lines` 2000、`max_bytes` 51200 | 工具输出截断阈值，超出部分落盘 |
+| `watcher.ignore` | — | 文件监听忽略 glob，如 `["dist/**", "coverage/**"]` |
+| `websearch.provider` | — | 网页搜索 provider；`"random"` 表示自动选择并在限流时切换 |
+| `worktree.directory` | — | worktree 存放目录；未配置时默认在服务端数据目录的 `worktree/<项目 ID 前 6 字符>` |
+| `snapshots` | — | 文件系统快照开关，支撑 undo / revert |
+| `media` | — | 图片处理限制（`image.auto_resize`、`max_width`、`max_height`、`max_base64_bytes`） |
+| `warming` | 默认关闭 | 会话预热；启用后 idle 间隔 4 分钟、活动窗口 30 分钟 |
+| `experimental` | — | 实验键：`todo` 默认 `false`、`subagent_depth` 默认 `1`、`background_compaction` 默认 `false`、`location_idle_timeout` 默认 `"60 minutes"` 等，随版本变动 |
+| `username` | — | 接受但不显示在对话中 |
+
+以下键是旧写法，现行 schema 已标 `deprecated`，新配置一律用现行名：`permission` → `permissions`、`agent` → `agents`、`plugin` → `plugins`、`command` → `commands`、`reference` → `references`、`snapshot` → `snapshots`、`autoupdate` → `update`、`autoshare` → `share`、`attachment` → `media`，以及平铺的 `mcp.<名>`（改用 `mcp.servers`）。
+
+### permissions 与 policies
+
+`permissions` 是有序规则数组，逐条声明 `{action, resource, effect}`，effect 取 `allow` / `deny` / `ask`：
+
+```jsonc
+{
+  "permissions": [
+    { "action": "shell", "resource": "git push *", "effect": "ask" }
+  ]
+}
+```
+
+`policies` 是有序的 allow/deny 声明，action 是封闭枚举：`provider.use`、`tool.use`、`integration.connect`、`integration.use`、`mcp.use`、`skill.use`、`plugin.use`、`websearch.use`：
+
+```jsonc
+{
+  "policies": [
+    { "action": "provider.use", "resource": "*", "effect": "deny" },
+    { "action": "provider.use", "resource": "anthropic", "effect": "allow" },
+    { "action": "tool.use", "resource": "shell:git push *", "effect": "deny" }
+  ]
+}
+```
+
+- 求值顺序：全局与项目配置中的 policies 逆序求值，系统级 policies 排在它们之上——离机器越近的声明越硬。
+- `experimental.policies` 已废弃，并入顶层 `policies`。
+- 与 MCP 的关系：`mcp.use` 管服务器接入、`tool.use` 管工具调用；服务器条目的 `enabled` / `disabled` 只是声明开关，真正「禁止使用」要靠 policies——这也是 MDM 强制下发后用户无法绕过的部分。
+
+## MCP 服务器配置
+
+MCP 服务器在 `mcp` 键下按名接入。现行写法把服务器放在 `mcp.servers` 映射里，另有一个全局 `mcp.timeout`（对象形式，含 `startup`、`catalog`、`execution` 三个键）作用于所有配置文件里的服务器，单服务器的 `timeout` 覆盖它：
+
+```jsonc
+{
+  "mcp": {
+    "timeout": { "execution": 60000 },
+    "servers": {
+      "playwright": { "type": "local", "command": ["bunx", "@playwright/mcp"] }
+    }
+  }
+}
+```
+
+文档与 schema 落差注记（本课按官方文档主线写，分歧如实标注）：
+
+- MCP 官方文档页的示例仍把服务器直接写在 `mcp.<名>`（平铺写法）；现行 `opencode.ai/config.json` schema 中该位置已标 `deprecated`，推荐 `mcp.servers`。
+- 服务器条目字段两处口径不同：文档页写 `enabled`（布尔）与数字 `timeout`（默认 30000ms）；schema 的 `mcp.servers` 形态用 `disabled`（布尔）与对象式 `timeout {startup, catalog, execution}`，而平铺写法的 schema 描述把数字 timeout 默认写成 5000ms。运行时如何归一两种写法无法从文档核实——以 `$schema` 校验结果与实测为准。
+- schema 的 `mcp.servers` 条目还有文档未展开的字段：`codemode`、`pool`、`protocol`（取值 `"legacy"` / `"auto"` / `"2026-07-28"`，控制 MCP 协议协商；`"auto"` 会先探测新版本再回退）。
+
+### local 服务器
+
+`"type": "local"` 以子进程方式拉起 stdio 服务器，必填 `command` 数组：
+
+```jsonc
+{
+  "mcp": {
+    "servers": {
+      "context7": { "type": "local", "command": ["npx", "-y", "@upstash/context7-mcp"] },
+      "filesystem": {
+        "type": "local",
+        "command": ["npx", "-y", "@modelcontextprotocol/server-filesystem", "./docs"],
+        "environment": { "NODE_ENV": "production" },
+        "cwd": "."
+      }
+    }
+  }
+}
+```
+
+- `environment`：注入服务器进程的环境变量对象；值可用 `{env:VAR}` 引用本机已有变量。
+- `cwd`：进程工作目录，相对路径从 workspace 解析。
+- 启停：文档口径是 `enabled: false`（保留配置、启动时不启用）；现行 schema 的 `servers` 形态写作 `disabled: true`。
+
+### remote 服务器
+
+`"type": "remote"` 连接 HTTP(S) 端点，必填 `url`；`headers` 随每个请求发送，值支持 `{env:VAR}`：
+
+```jsonc
+{
+  "mcp": {
+    "servers": {
+      "acme": {
+        "type": "remote",
+        "url": "https://mcp.example.com/mcp",
+        "headers": { "Authorization": "Bearer {env:ACME_MCP_TOKEN}" }
+      }
+    }
+  }
+}
+```
+
+API-key 型服务器（不走 OAuth 握手）把 `oauth` 设为 `false`，避免客户端对 401 自动发起 OAuth 流程。
+
+### OAuth 认证
+
+remote 服务器的 OAuth 默认全自动：连接返回 401 时自动进入 OAuth 流程，服务器支持 RFC 7591 动态客户端注册时自动注册，令牌落在 `~/.local/share/opencode/mcp-auth.json`。
+
+预注册了客户端凭据的服务器用 `oauth` 对象显式声明：
+
+```jsonc
+{
+  "mcp": {
+    "servers": {
+      "acme": {
+        "type": "remote",
+        "url": "https://mcp.example.com/mcp",
+        "oauth": { "clientId": "{env:ACME_CLIENT_ID}", "clientSecret": "{env:ACME_CLIENT_SECRET}", "scope": "read write" }
+      }
+    }
+  }
+}
+```
+
+注记：文档示例用 camelCase（`clientId`、`clientSecret`、`scope`），现行 schema 定义为 `client_id`、`client_secret`、`scope`（另有 `callback_port`、`redirect_uri`、`auth_server_metadata_url`）。两处官方口径不一致，运行时的兼容范围无法核实，以 `$schema` 校验为准。
+
+### 工具命名与开关
+
+服务器接入后，其工具自动以 `<服务器名>_` 为前缀暴露。工具面用 glob 收口：`*` 匹配任意多个字符，`?` 恰好一个，其余字符按字面匹配。
+
+```jsonc
+{
+  "tools": { "acme": false, "acme_*": false },
+  "agent": {
+    "reviewer": { "tools": { "acme*": true } }
+  }
+}
+```
+
+- 顶层 `tools` 按 glob 全局关闭工具（如 `"my-mcp-foo": false` 或 `"my-mcp*": false`）；注意该键在现行 schema 中已标 `deprecated`，收紧工具面优先用 `policies` 的 `tool.use`。
+- 在 agent 配置里用 `tools` 重新打开：先全局关、再对特定 agent 开（agent 定义见 [5.2](?path=/docs/opencode-agents-commands--docs)）。官方示例用旧键名 `agent`，现行键为 `agents`。
+- 上下文边界：MCP 工具定义全部进入上下文，官方点名 GitHub MCP 这类重服务器「很容易撑爆上下文限制」——按需开关是常态而不是优化。
+
+### opencode mcp 命令
+
+```bash
+opencode mcp list             # 列出服务器与认证状态
+opencode mcp auth <server>    # 对 OAuth 服务器发起浏览器认证
+opencode mcp auth list        # 所有支持 OAuth 的服务器的认证状态
+opencode mcp logout <server>  # 清除已存凭据
+opencode mcp debug <server>   # 认证状态 + HTTP 连通性 + OAuth 发现探测
+```
+
+- 文档没有 `opencode mcp add` 之类的增改子命令——服务器只能写进配置文件。
+- 组织可通过 `.well-known/opencode` 端点下发默认服务器；本地配置值覆盖远端默认，本地以 `"enabled": true` 声明同名服务器即选择加入。
+
+## AGENTS.md 与 instructions
+
+OpenCode 自动发现 AGENTS.md 作为指令来源，`instructions` 键再叠加额外来源。
+
+- 项目：项目根放 `AGENTS.md`，只在该目录及其子目录下工作时生效。搜索从当前目录逐级向上（`AGENTS.md`、`CLAUDE.md`），**每类取第一个命中的文件**——所以在子目录工作时，离当前目录最近的那个 AGENTS.md 生效。
+- 全局：`~/.config/opencode/AGENTS.md`，对所有会话生效；适合个人、不进版本库的规则。
+- CLAUDE.md 兼容回退：项目里没有 AGENTS.md 时用项目 `CLAUDE.md`；没有全局 `~/.config/opencode/AGENTS.md` 时用 `~/.claude/CLAUDE.md`。AGENTS.md 与 CLAUDE.md 同时存在时只用 AGENTS.md。
+- 关闭兼容：环境变量 `OPENCODE_DISABLE_CLAUDE_CODE=1` 关闭全部 `.claude` 支持；`OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` 只关 `~/.claude/CLAUDE.md`；`OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1` 只关 `.claude/skills`。
+- `/init` 在会话里生成或就地改进项目 AGENTS.md（扫描仓库关键文件、提出少量定向问题，不盲目覆盖已有内容）；官方建议把项目 AGENTS.md 提交进 Git。
+
+`instructions` 键（全局或项目配置均可）追加额外指令来源，数组元素可以是字面路径、glob 或远程 URL：
+
+```jsonc
+{
+  "instructions": ["CONTRIBUTING.md", ".cursor/rules/*.md", "https://example.com/style-guide.md"]
+}
+```
+
+- 远程指令抓取超时 5 秒；所有指令文件与发现的 AGENTS.md 合并注入。
+- OpenCode 不会自动解析 AGENTS.md 正文里的 `@rules/...` 引用——需要按需加载时，在 AGENTS.md 里写明「用 Read 工具读取某文件」这类显式指令。
+
+## Skills 发现路径
+
+OpenCode 对 Agent Skills 的固有与兼容发现路径（SKILL.md 编写规范见 [2.1 编写 Skills](?path=/docs/writing-skills--docs)）：
+
+| 来源 | 路径 |
+| --- | --- |
+| 项目固有 | `.opencode/skills` |
+| 项目兼容 | `.claude/skills`、`.agents/skills` |
+| 全局固有 | `~/.config/opencode/skills` |
+| 全局兼容 | `~/.claude/skills`、`~/.agents/skills` |
+
+- 项目来源从当前目录向上搜到项目根，每一层都找；每个来源下可以是平铺的 `.md` 文件，也可以是含 `SKILL.md` 的目录；隐藏目录与 `node_modules` 跳过，向下最多六层。
+- `skills` 配置键追加目录或 HTTP catalog URL（数组形式是现行写法；相对路径相对**当前工作目录**而非配置文件；跨配置文件合并而非替换）：
+
+```jsonc
+{
+  "skills": ["./team-skills", "https://example.com/opencode/skills/"]
+}
+```
+
+- 同名技能冲突时后注册的生效，优先级从高到低：`skills` 配置条目 → 项目 `.opencode/skills` → `~/.config/opencode/skills` → `.agents/skills` → `.claude/skills` → 内置。
+
+## 最佳实践
+
+- **密钥只进 `{env:VAR}`。** `headers`、`environment` 与 OAuth 字段都引用变量名；`opencode.json` 会被提交与共享，令牌写进正文即泄漏。
+- **分层放置想清楚再写。** 个人偏好进全局，团队共享进项目根直置文件，包级差异放包目录，要压过所有直置文件才用 `.opencode/`；机器统一组件走系统级，强制管控走 MDM 加 `policies`。
+- **停用而非删除。** 用 `enabled: false`（`servers` 形态写 `disabled: true`）保留条目随时回开；组织下发了默认服务器时，本地同名声明就是取舍点。
+- **工具面默认收口。** 重服务器先按 glob 关闭、在真正需要的 agent 里再开；工具定义全部进上下文，这是预算问题不是偏好问题。
+- **新配置用现行键名。** 复数键（`agents`、`commands`、`plugins`、`permissions`、`references`、`snapshots`）与 `mcp.servers` 是现行写法；单数键与平铺 `mcp.<名>` 已标 deprecated；收紧工具面用 `policies` 而不是裸 `tools` 键。
+
+## 常见问题
+
+- 改了 `opencode.json` 却没生效
+  先确认文件位置：OpenCode 只识别全局、项目直置、`.opencode/` 与系统级这几类位置。位置没错再看覆盖关系——同项目里 `.opencode/` 配置覆盖直置配置，系统级覆盖项目级；按开场优先级表从高往低找是谁压住了你的键。另外 `update` 键只认全局与系统级，项目级取值会被忽略。
+- 想彻底禁用某个 MCP 服务器或 provider，只改配置没用
+  `enabled` / `disabled` 只是声明开关；真正拒绝使用要写 `policies`（如 `mcp.use`、`provider.use` 的 deny）。MDM 托管设置（域 `ai.opencode.managed`）优先级最高，用户与项目都覆盖不了它。
+- remote 服务器一直 401 或反复要求登录
+  分清两类服务器：OAuth 型靠自动流程（401 自动注册认证，`opencode mcp auth <server>` 可手动触发）；API-key 型把 `"oauth": false` 关掉自动 OAuth，改用 `headers` 里的 `Bearer {env:TOKEN}`。清除旧凭据用 `opencode mcp logout`。
+- 接了大服务器后上下文频繁超限
+  MCP 工具定义全部进入上下文，GitHub MCP 这类服务器很容易超限：顶层 `tools` 按 glob 全局关（如 `"github*": false`），在需要的 agent 配置里再按需打开。
+- 配置文件出现 deprecated 警告
+  按现行名迁移：单数键换复数（`permission` → `permissions`、`agent` → `agents`、`plugin` → `plugins`、`command` → `commands`、`reference` → `references`、`snapshot` → `snapshots`），`autoupdate` → `update`、`autoshare` → `share`、`attachment` → `media`，平铺 `mcp.<名>` 换 `mcp.servers`，`tools` 换 `policies` 或 agent 内 `tools`。
+- 想在配置里写注释
+  用 `opencode.jsonc`——JSONC 支持注释与尾逗号，与 `opencode.json` 等价。
+
+## 总结回顾
+
+摘要：
+
+OpenCode 的全部行为配置集中在 `opencode.json` / `opencode.jsonc`：文件按全局（`~/.config/opencode/`）、项目直置（cwd 向上逐级、远→近合并）、项目 `.opencode/`（覆盖所有直置）、系统级（`/etc/opencode` 等，覆盖全部）与 MDM 托管（`ai.opencode.managed`，最高且不可覆盖）的顺序合并，非冲突设置跨层保留；字符串值里可用 `{env:VAR}` 与 `{file:path}` 替换，未命中时为空串。常用键覆盖模型（`model`、`default_agent`）、策略（`permissions` 有序规则、`policies` 有序 allow/deny，action 是 `provider.use`、`tool.use`、`mcp.use` 等封闭枚举）、上下文（`compaction`、`tool_output` 默认 2000 行 / 51200 字节、`instructions`、`references`、`skills`）与杂项（`update` 默认 `notify` 且项目级被忽略、`watcher.ignore`、`websearch.provider`、`worktree.directory`、`snapshots`）；单数键与平铺 `mcp.<名>` 是 deprecated 旧写法。MCP 服务器在 `mcp.servers` 下按名接入：local 必填 `command`（配 `environment`、`cwd`），remote 必填 `url`（配 `headers`、`oauth`），`timeout` 文档默认 30000ms；OAuth 对 401 自动处理（RFC 7591 动态注册，令牌存 `~/.local/share/opencode/mcp-auth.json`），API-key 型服务器用 `"oauth": false` 加 `headers`。工具自动以 `<服务器名>_` 前缀暴露，用 glob 在 `tools` 全局关、在 agent 配置里再开；命令面是 `opencode mcp list / auth / logout / debug`，组织默认服务器经 `.well-known/opencode` 下发。AGENTS.md 按当前目录向上取最近命中、AGENTS.md 优先于 CLAUDE.md 回退，`instructions` 键叠加路径、glob 与 URL；skills 在固有路径（`.opencode/skills`、`~/.config/opencode/skills`）与兼容路径（`.claude/skills`、`.agents/skills`）发现，`skills` 键可追加目录与 catalog URL。
+
+一句话：
+
+> opencode.json 决定「有什么」，policies 决定「许不许」——配置按层级合并、越靠机器越强，MCP 服务器在 `mcp.servers` 下按名接入、工具自动以服务器名为前缀暴露。
+
+知识要点：
+
+- opencode.json 的四类位置与合并顺序是什么？`.opencode/` 与直置文件谁覆盖谁？
+- 变量替换有哪两种语法？未命中时替换成什么？
+- local 与 remote 条目的必填字段各是什么？`environment` 与 `headers` 分别用在哪一侧、支持什么语法？
+- OAuth 的自动流程、预注册写法与关闭方式？令牌存在哪里？
+- `opencode mcp` 有哪些子命令？组织默认服务器如何下发与选择加入？
+- MCP 工具的命名前缀与 glob 开关规则？为什么重服务器要默认关闭？
+- AGENTS.md 的发现顺序与 CLAUDE.md 回退条件？`instructions` 接受哪些值？
+- skills 的固有与兼容发现路径？`skills` 键如何与其他来源合并？
+
+## 参考资料
+
+- [Config — OpenCode 官方文档](https://opencode.ai/docs/config/)
+- [MCP Servers — OpenCode 官方文档](https://docs.opencode.ai/docs/mcp-servers/)
+- [Rules — OpenCode 官方文档](https://docs.opencode.ai/docs/rules/)
+- [Agent Skills — OpenCode 官方文档](https://docs.opencode.ai/docs/skills/)
+- [opencode.json 配置 Schema](https://opencode.ai/config.json)
+- [Agent Plugins 支持请求 #40993](https://github.com/anomalyco/opencode/issues/40993)

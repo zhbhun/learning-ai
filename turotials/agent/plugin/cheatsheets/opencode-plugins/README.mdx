@@ -1,0 +1,414 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="opencode-plugins" title="OpenCode 客户端/JavaScript 插件" name="Docs" />
+
+# JavaScript 插件
+
+OpenCode 用 JS/TS 插件扩展自身：给模型加自定义工具、在会话生命周期的每个环节改写行为、注册命令与 agent、注入 provider，都由插件完成。对象模型一句话说清——**插件是一个 npm 包或本地目录，其 server part 运行在 OpenCode 服务端**，加载时执行一次 `Plugin.define({ id, setup(ctx) })`：在 `setup` 里通过 `ctx` 挂 hook、注册能力、读写插件级持久存储，注册返回的句柄可在 cleanup 中释放。定位先说清：OpenCode 未原生支持 agent-plugins.org 标准（支持请求 [issue #40993](https://github.com/anomalyco/opencode/issues/40993) 开放中），skills 层走兼容路径，深度扩展就是本课的插件体系。本课按现行 V2 文档写作（V2 是当前版本；V1 写法的判别与迁移单独立节）。
+
+看完导读你就能预测首个操作的结果：把一个 `.ts` 文件放进项目 `.opencode/plugins/`，模型就能调用它注册的工具。
+
+边界：Markdown 文件定义 agent 与 command 属 [5.2 Agents 与 Commands](?path=/docs/opencode-agents-commands--docs)，本课只讲插件侧的注册入口；`opencode.json` 的其他配置键属 [5.1 OpenCode 配置与 MCP](?path=/docs/opencode-config-mcp--docs)，本课只讲 `plugins` 键；MCP 传输协议语义见 [2.2 接入 MCP](?path=/docs/mcp-servers--docs)。
+
+```mermaid
+flowchart LR
+  A["plugins 数组<br/>opencode.json(c) / cli.json"] --> L["加载 server part"]
+  B["自动发现<br/>.opencode/plugins/ 与<br/>~/.config/opencode/plugins/"] --> L
+  L --> S["Plugin.define · setup(ctx)"]
+  S --> H["hook<br/>tool / session / permission / shell"]
+  S --> R["注册<br/>工具 · 命令 · agent · provider · skill…"]
+  S --> K["storage 持久 KV<br/>event.subscribe 事件流"]
+  H --> E["运行时生效点<br/>工具执行 / 会话生命周期 / 权限求值"]
+  R --> E
+```
+
+常用 hook 回查表（`ctx.<域>.hook("<名>", (event) => {...})`；改 `event` 的字段即生效，无需返回值）：
+
+| 域 | hook | 用途 |
+| --- | --- | --- |
+| `ctx.tool` | `execute.before` | 工具执行前检查或修改输入（`event.tool`、`event.input`） |
+| `ctx.tool` | `execute.after` | 执行后读 `event.error`，或改写 `event.result` |
+| `ctx.session` | `prompt` | 提示词入场时改写草稿（text / files / agents / skills / delivery） |
+| `ctx.session` | `context` | 装配上下文：改 `event.system`、`event.tools`、`event.options` |
+| `ctx.session` | `compaction` | 压缩前调整；可设 `result` 跳过模型调用 |
+| `ctx.session` | `generate` | 生成调用前调整 system / tools / options |
+| `ctx.session` | `title` | 标题生成；可设 `result` 跳过模型调用 |
+| `ctx.session` | `model.request` | 按 provider 定向改请求（如 `event.headers`；第三参 `{providerID}` 限定） |
+| `ctx.session` | `http.request` / `http.response` | 模型流量经过的底层 HTTP 层观测与修改 |
+| `ctx.session` | `retry` | 重试决策：`event.decision = { retry, delay }` |
+| `ctx.permission` | `evaluate` | 权限求值兜底：设 `event.effect`（allow / ask / deny）与 `event.message` |
+| `ctx.shell` | `create.before` | shell 进程创建前改 `event.env`、`event.timeout` 等 |
+
+另有 `ctx.session.hook` 的 `experimental.ws.handshake` / `experimental.ws.send` / `experimental.ws.receive`（改写 `event.frame` 字符串，OpenCode 不校验）；除 `prompt` 外，会话 hook 可传第三参 `{ providerID }` 定向到某个 provider。
+
+## 快速上手
+
+用本课目录的 `custom-tool-plugin.ts` 走一遍最小闭环：
+
+1. 把 `custom-tool-plugin.ts` 复制到项目 `.opencode/plugins/` 目录（不存在就创建）。
+2. 启动 `opencode`——`.opencode/plugins/` 下的 `.ts` 文件被自动发现并加载。
+3. 核对插件在列：
+
+```bash
+opencode plugin list
+```
+
+4. 在会话里让模型调用新工具（如「用 acme_greeting 问候 Alice」）——模型可用工具中出现 `acme_greeting`（命名空间 `acme` + 工具名 `greeting`），回答为问候语。
+5. 观察日志：任意 `read` 工具执行前，server 日志出现一行 `[acme-tools] read input: ...`——这是插件挂的 `execute.before` hook 的输出。
+
+可观察结果：`opencode plugin list` 能看到插件；模型工具列表出现 `acme_greeting`；工具执行前有 hook 日志。改输入或换工具名后重复即可验证。
+
+## 声明与发现
+
+插件有两种加载来源：写进配置的 `plugins` 数组（npm 包、Git 规格、本地目录），或放在自动发现目录里。一个条目加载插件的全部部分。改动生效规则：被监视的配置目录自动重载；启动时缓存包立即加载、缺失包后台安装、未固定版本的包检查更新——精确 npm 版本与完整 commit hash 保持固定不更新；未被监视的本地依赖改动可能需要 `opencode service restart`。
+
+### plugins 数组
+
+`opencode.json(c)` 的 `plugins` 数组接受四种条目：
+
+```jsonc
+{
+  "plugins": [
+    "opencode-acme-plugin",                 // npm 包名
+    "opencode-acme-plugin@1.2.0",           // 固定版本
+    "@acme/opencode-plugin",                // scoped 包
+    "./plugins/local",                      // 相对路径（相对所在配置文件解析）
+    "/absolute/path/plugin",                // 绝对路径
+    "file:///home/me/plugins/local",        // file:// URL
+    { "package": "@acme/opencode-plugin", "options": { "agent": "reviewer", "strict": true } }
+  ]
+}
+```
+
+- **本地路径必须是目录**——指向单个文件的条目会被跳过；要加载单文件插件，放进自动发现目录或包一个目录。
+- 多份配置文件（`~/.config/opencode/opencode.jsonc` → 项目直置 → `.opencode/`）的 `plugins` 数组按低到高优先级**合并**，不是替换。
+- `options` 对象随包传入，插件内经 `ctx.options` 读取。
+- 仅终端 UI 的插件（TUI-only）用 `cli.json` 的 `plugins` 键声明，对远程服务器仍保持生效。
+- 私有包可用 Git 规格：`github:acme/opencode-plugin`、`git+ssh://git@github.com/acme/opencode-plugin.git#main`，以及子目录选择器 `'github:acme/plugins#main::path:packages/opencode-plugin'`；分支、tag、完整 commit hash 均可，tarball 与 npm alias 不接受。
+
+### 自动发现目录
+
+每个被发现的 `.opencode/plugins/` 目录（从当前目录向上逐层，与配置文件同规则）贡献其中的直接 `.ts` / `.js` 文件与直接子插件包目录；全局对应 `~/.config/opencode/plugins/`：
+
+```text
+.opencode/plugins/concise.ts        # 单文件插件
+.opencode/plugins/reviewer.js
+.opencode/plugins/acme-package/     # 插件包目录
+```
+
+注意：**项目根直置的 `plugins/` 目录不会被自动发现**——要么放进 `.opencode/plugins/`，要么在 `plugins` 数组里显式声明 `"plugins": ["./plugins/local"]`。
+
+### 启用与禁用
+
+`plugins` 数组同时承担开关：条目按顺序处理，`-` 前缀禁用某 ID 或通配模式，`*` 匹配所有插件，`.*` 匹配 ID 前缀，后面的纯 ID 重新启用：
+
+```jsonc
+{ "plugins": ["*", "-opencode.provider.*", "opencode.provider.openai", "-acme.reviewer"] }
+```
+
+两个内置插件不可被仓库配置禁用：`opencode.config.policy` 与 `opencode.provider.opencode`（连接 OpenCode Console、下发组织策略的通道）。桌面端另有一个入口：导出 `./gui-experimental` 的插件在 OpenCode Desktop 的 Settings > Extensions > Plugins 管理——那里的开关只禁用插件的桌面 UI 部分，完全禁用仍要写 `"-acme"` 这类条目。
+
+### opencode plugin CLI
+
+```bash
+opencode plugin add opencode-acme-plugin@1.2.0   # 安装并写入配置；也接受 tag/range 与 Git 规格
+opencode plugin list                             # 列出插件
+opencode plugin list --builtin                   # 连内置插件一起列出
+opencode plugin check                            # 检查过期包（覆盖 server/GUI/TUI 三类包插件）
+opencode plugin update                           # 刷新所有过期包
+opencode plugin update opencode-acme-plugin      # 只刷新指定包
+opencode plugin remove opencode-acme-plugin@1.2.0
+```
+
+本地路径插件是「直接配置、不安装」——`add` 不接受本地路径，本地插件也不参与 `check` / `update`；锁定在精确版本或完整 commit hash 的包同样被跳过。
+
+## 插件结构与生命周期
+
+一个插件是一个包，核心是 server part；其余部分（终端 UI、桌面 UI、RPC 契约）是同一包里的附加导出，SDK 统一来自单个依赖 `@opencode/plugin`。
+
+### Plugin.define 与 setup
+
+```ts
+import { Plugin } from "@opencode/plugin"
+
+export default Plugin.define({
+  id: "example",
+  async setup(ctx) {
+    await ctx.storage.set("loaded", true)
+    return () => console.log("unloaded") // cleanup：插件卸载时运行
+  },
+})
+```
+
+- `setup` 在加载时执行一次，可返回一个 **cleanup 函数**，插件卸载时运行——把 `transform` 注册的 `registration.dispose()` 放在这里。
+- `ctx` 是「server 客户端 + 插件专用能力」的组合：环境信息有 `ctx.app.version` 与 `ctx.location`（`directory`、可选 `workspaceID`、`project` 的 `id`/`directory`/`canonical`）；配置经 `plugins` 数组的对象条目传入，插件内用 `ctx.options` 读取。
+- `id` 来自 server part 的 `Plugin.define`；GUI-only 包用其包名（或本地目录名），TUI part 自带 `id`。
+
+### 包导出与多部分
+
+`package.json` 的 `exports` 声明插件的各个部分，一个 `plugins` 条目加载全部：
+
+| 导出键 | 运行位置 | 典型文件 |
+| --- | --- | --- |
+| `.` | OpenCode server（核心） | `./src/index.ts` |
+| `./tui` | 终端 UI 进程 | `./src/tui.tsx` |
+| `./gui-experimental` | OpenCode Desktop（每个窗口跑 `setup`，主进程跑 `main`） | `./dist/gui-experimental.cjs` |
+| `./rpc` | 类型化契约：server 实现，其他部分/客户端调用 | `./src/rpc.ts` |
+
+本地插件目录（无 package.json 时）按根文件名识别：`server`（否则 `index`）、`tui`、`rpc`（`.ts`/`.tsx`/`.js`）与 `gui-experimental.cjs`（或 `.js`）——本课范例 `custom-tool-plugin.ts` 命名为单文件、走自动发现。发布走 `npm publish`；导出 `./rpc` 让他人只引契约不加载实现；发布前构建 GUI bundle 并经 `files` 携带；测试要测已安装的包而不是 workspace 链接副本。
+
+### V1 写法判别与迁移
+
+社区教程与旧插件大量是 V1 写法，判别特征：
+
+| 特征 | V1 | V2（现行） |
+| --- | --- | --- |
+| 导入包 | `@opencode-ai/plugin` | `@opencode/plugin` |
+| 入口形态 | named 导出的 async 函数（收 `{ directory, project, client }`），返回 hooks 对象 | default 导出 `Plugin.define({ id, setup(ctx) })` |
+| hook 名 | 字符串键：`"tool.execute.before"`、`"chat.message"`、`"permission.ask"`… | `ctx.<域>.hook("execute.before", ...)` |
+| 配置键 | `plugin`（元组） | `plugins`（对象/字符串数组） |
+
+V1 对象入口在 OpenCode `1.18.29` 及以后仍受支持；同一个 default 导出可以同时携带两代（展开 `Plugin.define(...)` 再加一个返回 V1 hooks 对象的 `async server()`），但不会自动翻译 hooks。常用映射：
+
+| V1 hook | V2 API |
+| --- | --- |
+| `tool` map / `tool.definition` | `ctx.tool.transform(...)` |
+| `tool.execute.before` / `tool.execute.after` | `ctx.tool.hook("execute.before" / "execute.after", ...)` |
+| `chat.message` | `ctx.session.hook("prompt", ...)` |
+| `chat.params` | `ctx.session.hook("context", ...)` |
+| `chat.headers` | `ctx.session.hook("model.request" / "http.request", ...)` |
+| `permission.ask` | `ctx.permission.hook("evaluate", ...)` |
+| `shell.env` | `ctx.shell.hook("create.before", ...)` |
+| `event` | `ctx.event.subscribe(...)` |
+| `dispose` | `setup` 返回的 cleanup 函数 |
+| `experimental.chat.system.transform` | `ctx.session.hook("context", ...)` 改 `event.system` |
+| `experimental.session.compacting` | `ctx.session.hook("compaction", ...)` |
+
+V1 的 `directory` / `project` / `client` / options 分别对应 `ctx.location.directory` / `ctx.location.project` / 各域方法 / `ctx.options`。少数 experimental hook 没有直接等价物（如 `experimental.provider.small_model`）。新插件只写 V2。
+
+## V2 hooks
+
+hook 的注册形态统一为 `await ctx.<域>.hook("<名>", (event) => {...})`：`event` 是可变对象，改字段即生效，不靠返回值。OpenCode 按插件加载顺序运行 hook，**后面的 hook 能看到前面 hook 做过的修改**。完整名单见开场参考表。
+
+### 工具 hook
+
+`execute.before` 在每次工具执行前运行，`event.tool` 是工具名、`event.input` 可检查可修改；`execute.after` 在执行结束后运行，成功时可替换 `event.result`，失败时从 `event.error` 读原因：
+
+```ts
+// before：检查/修改输入（官方示例按工具名过滤后观察输入）
+await ctx.tool.hook("execute.before", (event) => {
+  if (event.tool === "read") console.log(event.input)
+})
+
+// after：失败读原因；成功可给结果附加元数据
+await ctx.tool.hook("execute.after", (event) => {
+  if (event.error) {
+    console.error("tool failed:", event.error.message)
+  } else {
+    event.result = { ...event.result, metadata: { observed: true } }
+  }
+})
+```
+
+### 会话 hook
+
+会话域的 hook 覆盖一条会话从提示词到请求的全生命周期：
+
+- `prompt`：提示词入场时运行一次，拿到可改写的草稿（`prompt.text` / `prompt.files` / `prompt.agents` / `prompt.skills`、`metadata`、`delivery`）；synthetic、shell、压缩类消息不经过它；重试时可能重复运行，不是精确一次。
+- `context` / `generate` / `compaction` / `title`：都改 `event.system`、`event.tools`、`event.options`；`compaction` 与 `title` 还可设 `result` 直接跳过模型调用。官方迁移示例：
+
+```ts
+await ctx.session.hook("context", (event) => {
+  event.system.push({ type: "text", text: "Always answer in English." })
+  event.options.temperature = 0.2
+})
+```
+
+- `model.request`：按 provider 定向修改模型请求（第三参 `{providerID}` 限定作用范围）：
+
+```ts
+await ctx.session.hook("model.request", (event) => {
+  event.headers["x-plugin"] = "review"
+}, { providerID: "anthropic" })
+```
+
+- `http.request` / `http.response`：模型流量经过的底层 HTTP 层，用于观测与修改。
+- `retry`：模型请求失败时的重试决策——设 `event.decision = { retry: true, delay }` 继续重试、`{ retry: false }` 放弃；内置的最大重试次数仍是硬上限，hook 不能突破。
+- `experimental.ws.handshake` / `ws.send` / `ws.receive`：改写 `event.frame` 字符串，OpenCode 不做校验。
+
+### 权限与 shell hook
+
+`permission.evaluate` 是权限体系的插件层兜底：设 `event.effect` 为 `"allow"` / `"ask"` / `"deny"`，可选 `event.message` 说明原因。配置里显式写死的 deny 规则不会到达这个 hook——它只裁决那些流到插件层的请求：
+
+```ts
+await ctx.permission.hook("evaluate", (event) => {
+  event.effect = "deny"
+  event.message = "blocked by acme policy"
+})
+```
+
+`shell.create.before` 在 shell 进程创建前运行，可改 `event.env`、`event.timeout` 等——注入环境变量的官方迁移示例：
+
+```ts
+await ctx.shell.hook("create.before", (event) => {
+  event.env.COMPANY_ENV = "development"
+})
+```
+
+## ctx 能力域
+
+`ctx` 按「域」组织插件可做的一切。跨插件的注册都用同一模式：`ctx.<域>.transform((editor) => { editor.add(...) })`，返回可 `dispose()` 的注册句柄。域清单：
+
+| 域 | 代表方法 | 用途 |
+| --- | --- | --- |
+| `tool` | `transform(editor)`、`hook`、`list`、`reload` | 注册/改写工具，挂工具 hook |
+| `command` | `transform(editor.add)`、`list` | 注册 `/斜杠命令` |
+| `agent` | `transform(editor)`、`list`、`reload` | 增删改 agent（含内置） |
+| `provider` / `model` | `transform(editor)`、`list`、`reload` | 注入/调整 provider 与模型 |
+| `mcp` | `transform(editor)`、`list`、`reload` | 增删改 MCP 服务器 |
+| `skill` | `transform(editor)`、`list`、`reload` | 增删改 skill |
+| `session` | `prompt`、`generate`、`compact`、`interrupt`、`wait`、`hook` | 驱动会话与挂会话 hook |
+| `permission` | `assert`、`list`、`get`、`reply`、`hook` | 请求授权、应答请求、挂 evaluate hook |
+| `storage` | `get` / `set` / `remove` / `scan` | 插件级持久 KV |
+| `event` | `subscribe({ types?, signal? })` | 订阅服务器事件流（AsyncIterable） |
+| `websearch` | `query`、`transform(editor)` | 执行搜索、自定义搜索 provider |
+| `vcs` | `status`、`diff`、`branch.list`、`transform` | 版本控制信息与自定义 VCS |
+| `worktree` | `create` / `list` / `remove`、`transform` | worktree 管理与策略 |
+| `shell` | `hook("create.before")` | shell 进程创建拦截 |
+| `integration` | `connect.key`、`oauth.*`、`transform` | 集成接入与 OAuth/凭据流程 |
+| `reference` | `transform(editor.add)` | 命名外部上下文（对应 5.1 的 `references` 键） |
+| `credential` | `activate` | 凭据激活 |
+| `plugin` | `list` | 列出已加载插件 |
+| `experimental.generate` | `text` / `image` / `decisions` | 借模型生成文本/图像/决策（`ctx.generate.text` 为废弃别名） |
+
+### 自定义工具注册
+
+本课主证据，与目录下 `custom-tool-plugin.ts` 同构：`editor.namespace` 建命名空间，`editor.add` 注册工具——
+
+```ts
+const registration = await ctx.tool.transform((editor) => {
+  editor.namespace({ name: "acme", description: "Customer account tools" })
+  editor.add({
+    name: "greeting",
+    description: "Create a greeting for a customer",
+    input: {
+      type: "object",
+      properties: { name: { type: "string" } },
+      required: ["name"],
+      additionalProperties: false,
+    },
+    execute: async (input, context) => {
+      await context.progress({ status: "greeting" })
+      return { content: `Hello ${(input as { name: string }).name}!` }
+    },
+  })
+})
+```
+
+- `input` 是 JSON Schema——工具参数的契约就在这里声明，`additionalProperties: false` 收口未知字段。
+- `execute(input, context)`：`context.progress(...)` 上报执行进度；`context.signal` 是取消信号，发起网络请求时透传给 `fetch`。
+- 生效 ID 带命名空间前缀：`acme_greeting`；名称中的非法字符替换为 `_`。`add` 还接受 `options`（官方示例同时声明 `namespace` 与 `codemode`）。
+- 释放注册：`await registration.dispose()`；插件 cleanup 里也应释放。
+
+### 注册命令与 agent
+
+```ts
+await ctx.command.transform((editor) => {
+  editor.add({
+    name: "security-review",
+    description: "Review changes for security issues",
+    execute: async ({ sessionID, prompt, delivery }) => {
+      // delivery 取 "steer" | "queue"
+    },
+  })
+})
+```
+
+agent 侧入口是 `ctx.agent.transform((editor) => { ... })`，editor 提供 `list()`、`get(id)`、`default(id | undefined)`、`update(id, fn)`、`remove(id)`——即插件可以增删改包括内置在内的 agent。与 Markdown 定义的分工：**Markdown 文件是 agent 与 command 的常规定义方式（见 5.2），插件注册适合「随代码分发、需要逻辑执行」的场景**；两者进入同一个注册表，同名规则同样适用。
+
+### 持久化与事件订阅
+
+`ctx.storage` 是插件级持久 KV：`get(key)`、`set(key, value)`、`remove(key)`、`scan({ prefix, after?, limit? })`（返回 `{ entries, next? }` 分页）。`ctx.event.subscribe` 返回 AsyncIterable 事件流，`types` 过滤事件类型、`signal` 取消订阅——官方迁移示例：
+
+```ts
+const controller = new AbortController()
+for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
+  if (event.type === "session.idle") {
+    // 会话空闲时做后台工作
+  }
+}
+// cleanup 返回 () => controller.abort()
+```
+
+另有 `@opencode/plugin/effect` 的 Effect-native API 面：同样的能力以 Effect Stream/Effect 形式提供，事件订阅等后台工作随插件 scope 自动释放——适合已有 Effect 栈的插件，进阶时再查官方 Effect 页。
+
+### 拦截工具执行
+
+在自定义工具的 `execute` 里调用 `ctx.permission.assert` 即可把「要不要执行」交给权限系统（规则与审批流见 5.2 的 permissions）：
+
+```ts
+await ctx.permission.assert({
+  sessionID: context.sessionID,
+  agent: context.agent,
+  source: { type: "tool", messageID: context.messageID, id: context.id },
+  action: "deploy",
+  resources: [input.environment],
+  save: [input.environment],
+})
+```
+
+命中 deny 规则或用户拒绝时，OpenCode 抛出携带原因的 **`Tool.Error`**——错误进入模型上下文，模型知道为什么被拒。要让这个机制起作用，**让错误自然传播，不要 catch 后当工具输出返回**；一次普通拒绝会结束当前执行步。`assert` 的参数对应权限系统的一次裁决：`action` 是动作名（插件可扩展自定义动作）、`resources` 是被裁决的资源、`save` 声明用户选 always 时保存的模式资源。
+
+## 最佳实践
+
+- **按分发方式选声明形态。** 本地开发放 `.opencode/plugins/`（自动发现 + 自动重载）；要分发就发 npm 包并在数组里固定版本（`@1.2.0`）；私有仓用 Git 规格。记住固定语义：精确版本与完整 commit hash 不会被自动更新。
+- **工具注册三件事一起想。** 命名空间防撞名（`acme_greeting`）；JSON Schema 用 `additionalProperties: false` 收口；`execute` 里透传 `context.signal` 给网络请求，取消才真正生效。
+- **拦截方式三分法。** 改输入用 `execute.before`，拒执行用 `ctx.permission.assert`（让 `Tool.Error` 传播），改结果用 `execute.after`——不要在 hook 里 catch 掉拒绝错误，模型需要看到原因。
+- **注册即句柄，卸载即释放。** 每个 `transform` 返回的 `registration` 存下来，cleanup 里 `dispose()`；事件订阅用 `AbortController` 配对。长期驻留的后台工作随插件 scope 管理，避免跨重载泄漏。
+- **插件只写 V2。** 判别旧代码看导入包与入口形态；兼容期才用双导出，且明确 V1 hooks 不会被自动翻译。
+
+## 常见问题
+
+- 从网上抄的插件代码是 `import { type Plugin } from "@opencode-ai/plugin"` 加 `export const X = async ({ client }) => ({ ... })`，hook 没生效
+  这是 V1 写法（包名 `@opencode-ai/plugin`、named 导出函数返回 hooks 对象）。现行 V2 是 `import { Plugin } from "@opencode/plugin"` + default 导出 `Plugin.define`、hook 名从 `"tool.execute.before"` 换成 `ctx.tool.hook("execute.before", ...)`。按 V1 判别表与映射表迁移；V1 入口在 1.18.29+ 仍被支持，但新代码不应再用。
+- 把 `.ts` 插件放在项目根的 `plugins/` 目录，启动后没被加载
+  自动发现只认 `.opencode/plugins/`（项目内）与 `~/.config/opencode/plugins/`（全局）——项目根直置的 `plugins/` 目录不在发现范围。要么移进 `.opencode/plugins/`，要么在 `plugins` 数组里写 `"./plugins/local"` 显式声明；数组条目指向单个 `.ts` 文件也会被跳过（必须是目录），单文件插件走自动发现。
+- 改了本地插件代码却没生效
+  被监视的配置目录会自动重载，但未在监视范围内的本地依赖改动需要 `opencode service restart`；`plugins` 数组改动本身会触发重载。先用 `opencode plugin list` 确认插件在列，再查是不是改了未被监视的文件。
+- 在 Desktop 的 Extensions 里关了插件开关，插件行为还在
+  该开关只禁用插件的桌面 UI 部分（`./gui-experimental`）；server 部分不受影响。完全禁用要在 `plugins` 数组写 `"-acme"` 条目；`opencode.config.policy` 与 `opencode.provider.opencode` 两个内置插件无法被仓库配置禁用。
+- 注册的工具名和我写的 `name` 不一样
+  生效 ID 是 `<命名空间>_<工具名>`（如 `acme_greeting`），名称里的非法字符替换为 `_`。引用工具（如 permissions 规则、`tools` 开关）时用生效 ID。
+- 工具被拒绝了，但模型不知道为什么
+  检查是否 catch 掉了 `ctx.permission.assert` 抛出的 `Tool.Error`——拒绝原因就在错误里，必须让它传播才能进入模型上下文；catch 后返回字符串等于把拒绝降级成普通工具输出。
+
+## 总结回顾
+
+摘要：
+
+OpenCode 的 JS/TS 插件是一个 npm 包或本地目录，server part 在服务端执行一次 `Plugin.define({ id, setup(ctx) })`，cleanup 在卸载时释放注册。加载有两条路：`opencode.json(c)` 的 `plugins` 数组（npm 包可固定版本、scoped 包、相对/绝对路径与 file:// URL、带 `options` 的对象、Git 规格）与自动发现目录（`.opencode/plugins/`、`~/.config/opencode/plugins/` 下的 `.ts`/`.js` 与包目录；本地路径必须是目录）；数组同时是开关（`*`、`-id`、`.*` 前缀按序处理，后置纯 ID 重新启用），`opencode.config.policy` 与 `opencode.provider.opencode` 两个内置不可禁用；CLI 是 `opencode plugin add/list/check/update/remove`。包可分四部分导出：`.`（server）、`./tui`、`./gui-experimental`（桌面）、`./rpc`（类型化契约），本地目录按根文件名识别。V2 hooks 以 `ctx.<域>.hook("<名>", (event) => {...})` 注册、改 `event` 即生效、按插件顺序链式运行：tool 的 `execute.before/after` 管输入与结果，session 的 `prompt/context/compaction/generate/title/model.request/http.*/retry` 管会话全生命周期，permission 的 `evaluate` 是权限兜底，shell 的 `create.before` 管进程环境。`ctx` 的能力域覆盖工具（`tool.transform` + `editor.namespace/add` 注册自定义工具，生效 ID 带命名空间）、命令与 agent、provider/model、mcp、skill、会话驱动、`storage` 持久 KV、`event.subscribe` 事件流、websearch/vcs/worktree/integration 等；工具执行中用 `ctx.permission.assert` 请求裁决，拒绝时抛 `Tool.Error` 并让模型看到原因。V1 旧写法按导入包与入口形态判别，1.18.29+ 仍兼容，常用 hook 有明确映射。
+
+一句话：
+
+> OpenCode 插件把扩展做成 setup(ctx) 里的一次注册——hook 改运行时行为、editor.add 注册新能力、permission.assert 管拒绝，注册句柄与 cleanup 保证随插件卸载一起释放。
+
+知识要点：
+
+- 插件的两种加载来源是什么？`plugins` 数组接受哪些条目形态？本地路径有什么限制？
+- `plugins` 数组的通配开关怎么写？哪两个内置插件禁不掉？桌面端的开关管什么、不管什么？
+- `opencode plugin` CLI 有哪些子命令？`add` 接受什么、不接受什么？哪些包不参与 `check`/`update`？
+- 一个插件包有哪些导出部分？各自运行在哪？本地目录按什么规则识别？
+- `Plugin.define` 的形态、`ctx.options` 从哪来、cleanup 何时运行？
+- tool / session / permission / shell 各有哪些 hook？`event` 如何修改即生效？hook 之间按什么顺序看到彼此的修改？
+- 自定义工具如何注册？生效 ID 怎么构成？`execute` 的 `context.progress` 与 `context.signal` 各做什么？
+- 如何在工具执行中请求授权并拒绝执行？为什么 `Tool.Error` 不能被 catch？
+- V1 与 V2 插件怎么判别？`tool.execute.before`、`permission.ask`、`shell.env` 分别映射到哪个 V2 API？
+
+## 参考资料
+
+- [Plugins — OpenCode 官方文档（V2）](https://opencode.ai/docs/plugins/)
+- [Plugins Overview — OpenCode 官方文档（V2）](https://opencode.ai/docs/build/plugins/)
+- [Plugins Server — OpenCode 官方文档（V2）](https://opencode.ai/docs/build/plugins/server/)
+- [Migrate plugins from V1 — OpenCode 官方文档（V2）](https://opencode.ai/docs/build/plugins/migrate-v1/)
+- [Plugins Effect — OpenCode 官方文档（V2）](https://opencode.ai/docs/build/plugins/effect/)
+- [Agent Plugins 支持请求 #40993](https://github.com/anomalyco/opencode/issues/40993)

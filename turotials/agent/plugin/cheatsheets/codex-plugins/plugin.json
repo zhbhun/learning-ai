@@ -1,0 +1,31 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "release-notes",
+  "version": "0.1.0",
+  "description": "根据 git 提交整理仓库发布说明",
+  "author": {
+    "name": "Team Example",
+    "email": "team@example.com",
+    "url": "https://example.com"
+  },
+  "homepage": "https://example.com/plugins/release-notes",
+  "repository": "https://github.com/example/release-notes",
+  "license": "MIT",
+  "keywords": ["release-notes", "changelog"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "发布说明助手",
+        "shortDescription": "整理仓库发布说明",
+        "longDescription": "扫描 git 提交历史，按 Added/Fixed/Changed 归组生成发布说明。",
+        "developerName": "Team Example",
+        "category": "Productivity",
+        "capabilities": ["Read"],
+        "brandColor": "#2563eb",
+        "logo": "./assets/logo.png",
+        "defaultPrompt": ["整理自上次发布以来的发布说明"]
+      },
+      "onboardingSkill": "./skills/release-notes/SKILL.md"
+    }
+  }
+}

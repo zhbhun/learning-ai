@@ -1,0 +1,257 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="claude-skills" title="Claude Code 客户端/Claude Code Skills" name="Docs" />
+
+# Claude Code Skills
+
+Claude Code 用同一份 SKILL.md 支撑两条触发路：模型按 description 匹配任务自动调用，用户输入 `/name` 显式调用。格式真源是 Agent Skills 开放标准（agentskills.io，编写规范见 [2.1 编写 Skills](?path=/docs/writing-skills--docs)），Claude Code 遵循该标准，并在标准六字段之外扩展了一组专有 frontmatter 字段，用来控制谁能触发、参数怎么传、用什么工具和模型、是否隔离执行。本课讲 Claude Code 侧的完整体系：`.claude/skills` 各层级路径与覆盖优先级、专有扩展字段、调用期的参数替换与动态注入，以及 Skill 权限规则与管理命令。插件打包见 [4.2 Claude Code 插件与市场](?path=/docs/claude-plugins--docs)，hooks 体系与子代理定义见 [4.3 Hooks 与子代理](?path=/docs/claude-hooks-subagents--docs)。
+
+```mermaid
+flowchart LR
+  P["技能目录<br/>enterprise / personal / project<br/>嵌套 / 插件 / claude.ai 同步"] --> L["技能列表<br/>name + description + when_to_use<br/>合计截断 1536 字符"]
+  L --> M["模型自动调用<br/>description 匹配当前任务"]
+  L --> U["用户调用 /name 参数<br/>一条消息最多链式 6 个"]
+  M --> R["渲染正文<br/>shell 注入 · 变量替换"]
+  U --> R
+  R --> E["执行<br/>allowed-tools 免审批<br/>context: fork 隔离"]
+```
+
+frontmatter 字段一览（全部可选，`description` 推荐；各字段行为见「frontmatter 扩展字段」）：
+
+| 字段 | 作用 | 备注 |
+| --- | --- | --- |
+| `name` | `/` 菜单命令名 | 缺省取目录名 |
+| `description` | 模型自动调用的依据 | 缺省时回退正文第一个非空行 |
+| `when_to_use` | 补充触发语境 | 追加在 description 之后；两者合计在技能列表截断至 1536 字符 |
+| `paths` | 限定自动激活的文件范围 | glob 模式 |
+| `argument-hint` | `/` 自动补全的参数提示 | 如 `"[issue-number]"` |
+| `arguments` | 命名位置参数 | 空格分隔字符串或 YAML 列表，启用 `$name` 替换 |
+| `disable-model-invocation` | 禁止模型自动调用 | 默认 `false`；`true` 时也不预载进 subagent |
+| `user-invocable` | 是否出现在 `/` 菜单 | 默认 `true`；`false` 时仅模型可调用 |
+| `allowed-tools` | 调用当轮免审批 | 下一条消息失效；不扩大可用工具池 |
+| `disallowed-tools` | 激活期间移除的工具 | 不能移除 EndConversation |
+| `model` | 本轮使用的模型 | 仅当前轮生效；取 `/model` 的值或 `inherit` |
+| `effort` | 思考力度 | `low` / `medium` / `high` / `xhigh` / `max`，可用档位随模型而定 |
+| `context` | 执行环境 | 设 `fork` 时在隔离子代理中运行 |
+| `agent` | fork 的子代理类型 | 默认 `general-purpose`；可用 `Explore` / `Plan` 或 `.claude/agents/` 自定义 |
+| `background` | fork 是否后台运行 | 默认 `true`；`false` 时等待结果返回 |
+| `hooks` | 调用时注册 hooks | 持续到会话结束；hooks 体系见 4.3 |
+| `shell` | 注入命令使用的 shell | `bash`（默认）/ `powershell` |
+| `metadata` | 自由元数据映射 | Claude Code 不处理其内容 |
+| `license` / `compatibility` | 标准字段 | 接受但不处理；`compatibility` 上限 500 字符 |
+
+存放路径一览（加载行为与优先级见「存放路径与优先级」）：
+
+| 作用域 | 路径 | 调用名 |
+| --- | --- | --- |
+| Enterprise 受管设置 | 受管设置目录下的 `.claude/skills/` | `<name>` |
+| 个人 | `~/.claude/skills/<name>/SKILL.md` | `<name>` |
+| 项目 | `.claude/skills/<name>/SKILL.md` | `<name>` |
+| 嵌套 | `<subdir>/.claude/skills/<name>/SKILL.md` | 冲突时 `/subdir:<name>` |
+| 附加目录 | `--add-dir` 目录下的 `.claude/skills/` | 冲突时 `/cli:<name>`（v2.1.309+） |
+| 插件 | `<plugin>/skills/<name>/SKILL.md` | `/plugin-name:skill-name` |
+| claude.ai 同步 | `~/.claude/skills/synced/`（自动下载） | `/anthropic-skills:<name>`（短名被占用时） |
+
+## 快速上手
+
+在项目里放一个最小技能，验证两条触发路的闭环：
+
+```bash
+mkdir -p .claude/skills/release-notes
+```
+
+在 `release-notes/SKILL.md` 中写入（最小两字段；带专有扩展的完整版见本课范例目录 `release-notes/`）：
+
+```markdown
+---
+name: release-notes
+description: 根据 git 提交与版本标签生成发布说明草稿。当用户提到发布说明、changelog 或版本总结时使用。
+---
+
+# 发布说明整理
+
+为指定提交范围生成发布说明草稿：先用 `git log --oneline` 列出提交，再按「新增 / 修复 / 破坏性变更」归组，直接输出 Markdown。
+```
+
+在项目根启动 `claude`，两条路各验证一次：
+
+1. 输入 `/`：菜单里出现 release-notes——用户调用路生效，可以 `/release-notes v1.0.0..HEAD` 带参调用。
+2. 新消息直接说「整理 v1.0.0 到 HEAD 的发布说明」：description 匹配任务，Claude 自动加载并执行——模型调用路生效。
+
+两条路命中的是同一份正文：常驻上下文的只有 name 与 description，正文在调用那一刻才加载。
+
+## 存放路径与优先级
+
+各作用域是同一个技能集合的叠加来源：每个技能是一个目录，以其中的 SKILL.md 为入口。调用名来自 frontmatter 的 `name`，缺省取目录名；同一作用域内嵌套目录或命令文件的子目录会映射成限定名，如 `.claude/commands/frontend/component.md` 对应 `/frontend:component`。
+
+### 各作用域的加载行为
+
+- **Enterprise：** 组织受管设置目录下的 `.claude/skills/`，统一下发到组织内所有机器。
+- **个人（`~/.claude/skills/`）：** 本机所有项目可用；Cowork 与云端会话不加载。
+- **项目（`.claude/skills/`）：** 随仓库提交共享给团队，是团队流程技能的默认位置。
+- **嵌套（`<subdir>/.claude/skills/`）：** 在该子目录里启动的会话加载，或 Claude 触及其中文件之后加载。
+- **附加目录（`--add-dir`）：** 会话内实时重载。
+- **插件（`<plugin>/skills/`）：** 随插件启用加载，天然带 `/plugin-name:skill-name` 命名空间，与其他技能不冲突；打包见 [4.2](?path=/docs/claude-plugins--docs)。
+- **claude.ai 同步（`~/.claude/skills/synced/`）：** 从 claude.ai 下载的技能，供 Cowork、云会话及登录账号的终端会话使用。用户级设置 `syncClaudeAiSkills: false` 可关闭；项目共享 `.claude/settings.json` 中的 `false` 会被忽略。
+
+两个保留目录名不能用作技能目录：`synced`（任何大小写都不行，同名的本地技能被跳过）与 `anthropic-skills`（同名或以 `anthropic-skills:` 开头的技能目录、frontmatter name 都不加载）。命令名本身不允许零宽字符、控制字符、双向字符与 `<>`。
+
+### 覆盖与优先级
+
+同名冲突按固定顺序裁决：
+
+- **enterprise 优先于 personal，personal 优先于 project：** 同名时高优先级者胜出。
+- **本地技能覆盖内置捆绑技能**（`/doctor`、`/code-review`、`/run`、`/verify` 等），但不覆盖它们的别名。
+- **技能优先于 `.claude/commands/` 同名文件。** 旧命令目录仍受支持，接受除 `name`、`paths` 外的相同字段——新技能一律放 `.claude/skills/`。
+- 根技能与嵌套技能同名：两者都加载，嵌套的另用 `/subdir:<name>` 限定名。
+- 本地技能与附加目录技能冲突：本地胜，附加的用 `/cli:<name>`；两个附加目录之间先加入者胜。
+- claude.ai 同步技能的短名被本地占用时，只能用 `/anthropic-skills:<name>` 全名调用。
+
+## frontmatter 扩展字段
+
+2.1 已讲清标准六字段（`name`、`description`、`license`、`compatibility`、`metadata`、`allowed-tools`）的写法与校验，本节只讲 Claude Code 的增量。通用规则四条：字段全部可选；布尔值接受 `yes/no/on/off/1/0/true/false`；未知字段静默忽略；YAML 解析失败时技能仍会加载，但所有字段为空——`description` 随之缺失，自动触发失灵。标准字段里只有 `allowed-tools` 在 Claude Code 中获得了明确语义（见下文），不再是规范里的实验性表述。
+
+### 触发控制：disable-model-invocation 与 user-invocable
+
+两个字段互相独立，分别关掉一条触发路：
+
+| `disable-model-invocation` | `user-invocable` | 效果 |
+| --- | --- | --- |
+| `false`（缺省） | `true`（缺省） | 模型与用户都可调用 |
+| `true` | `true`（缺省） | 仅用户 `/name` 可调；也不预载进 subagent |
+| `false`（缺省） | `false` | 仅模型可自动调用；`/` 菜单隐藏 |
+| `true` | `false` | 两条路都关死，通常是配置错误 |
+
+`paths` 补充第三个维度：用 glob 模式把自动激活限定在匹配的文件范围内，任务只改动这些文件时才自动触发。
+
+### 参数替换：arguments 与 $ARGUMENTS
+
+- `argument-hint` 只影响 `/` 自动补全的提示文案，如 `"[issue-number]"`；以 `[` 开头要加引号，否则会被 YAML 解析成数组。
+- `arguments: range` 声明命名位置参数（多个用空格分隔字符串或 YAML 列表），正文中用 `$range` 接收第一个参数。
+- `$ARGUMENTS` 接收参数原文；`$1` / `$ARGUMENTS[N]` 按索引接收，索引切分遵循 shell 式引号规则。
+- 正文没写任何占位符时，用户参数以 `ARGUMENTS: <your input>` 追加到正文末尾。
+- 未匹配的索引占位原样保留，命名占位展开为空串；字面 `$` 用反斜杠转义，如 `\$1.00`。
+- 另有两个注入变量：`${CLAUDE_SESSION_ID}` 与 `${CLAUDE_EFFORT}`。
+
+### 工具与模型：allowed-tools、disallowed-tools、model、effort
+
+- `allowed-tools` 列出的工具在调用当轮免审批，下一条消息即失效；它只免去确认，不扩大可用工具池。注入命令与脚本都靠它预批，变量替换同样生效：`Bash(${CLAUDE_SKILL_DIR}/scripts/render.sh *)`。
+- `disallowed-tools` 在技能激活期间移除列出的工具；不能移除 EndConversation。
+- `model` 只改当前轮，接受 `/model` 的值或 `inherit`（沿用会话当前模型）。
+- `effort` 取 `low` / `medium` / `high` / `xhigh` / `max`，可用档位随模型而定。
+
+### fork 隔离执行：context、agent、background
+
+`context: fork` 让技能在隔离子代理中运行：SKILL.md 正文就是子代理的提示词，不包含当前会话历史。配套两个字段：
+
+- `agent` 选择子代理类型，默认 `general-purpose`，可选 `Explore`、`Plan` 或 `.claude/agents/` 里的自定义子代理（定义方式见 [4.3](?path=/docs/claude-hooks-subagents--docs)）。
+- `background` 默认 `true`：fork 在后台跑，不阻塞对话；设 `false` 则等待结果返回。后台 fork 使用受限工具集，其编辑不进入 checkpoints。
+
+### hooks 与其余字段
+
+- `hooks` 在技能被调用时注册，持续到会话结束；hooks 事件与退出码协议本身见 [4.3](?path=/docs/claude-hooks-subagents--docs)。
+- `metadata` 是自由 YAML 映射，Claude Code 接受但不处理。
+- `license` / `compatibility` 是标准字段，接受但不处理；`compatibility` 上限 500 字符。
+
+## 触发与调用
+
+渐进式披露是两条触发路的共同基础：`description` 与 `when_to_use` 常驻上下文（合计截断至 1536 字符），SKILL.md 正文只在被调用的那一刻加载。
+
+### 模型自动调用
+
+Claude 把当前任务与每个技能的 description、when_to_use 匹配，命中即自动调用；`paths` 把自动激活进一步限定到匹配文件。两个可查边界：
+
+- **1536 字符是触发面的硬预算。** description 加 when_to_use 超出部分被截断，触发词要写在前部。
+- 关闭自动调用的三道闸：技能自身 `disable-model-invocation: true`、settings 中 `skillOverrides` 调档、权限规则 deny `Skill`（见「权限与管理」）。
+
+### 用户斜杠调用
+
+`/name` 加可选参数，`argument-hint` 提供补全提示。带命名空间的技能用全名调用：插件技能 `/plugin-name:skill-name`、同步技能 `/anthropic-skills:<name>`、嵌套技能 `/subdir:name`。一条消息开头最多链式扩展 6 个技能（第一个加至多 5 个后续）；SDK 与 `-p` 模式只加载第一个。
+
+### 动态注入与环境变量
+
+正文发给 Claude 之前，Claude Code 先完成两类渲染：
+
+- **shell 注入：** `` !`command` `` 在渲染时执行命令并把输出内联替换进正文，只识别行首或空白之后的 `!`；多行用 ```` ```! ```` 围栏块。替换只扫描一次，不递归展开命令输出。超时沿用 Bash 工具默认的 2 分钟；命令失败会中止整个技能调用。权限上，注入命令渲染时不弹审批，直接按权限规则检查——deny 或（auto 模式外）非 allow 都会中止，需要用 `allowed-tools` 预批。设置 `disableSkillShellExecution: true` 可整体禁用注入。
+- **变量替换：** `${CLAUDE_SKILL_DIR}` 指向 SKILL.md 所在目录（插件技能指向技能子目录而非插件根），`${CLAUDE_PROJECT_DIR}` 指向项目根，`${CLAUDE_PLUGIN_ROOT}` 与 `${CLAUDE_PLUGIN_DATA}` 仅插件技能中可用、后者是跨更新持久的数据目录。两类渲染都作用于正文和 `allowed-tools` 规则。
+
+## 权限与管理
+
+### Skill 权限规则
+
+- `Skill(name)` 精确匹配，`Skill(name *)` 前缀匹配任意参数，两者都可写入 allow 或 deny；在 `/permissions` 中 deny `Skill` 可禁用全部技能。
+- deny 规则还有 `Skill(skill:<name>)` 形式：按该技能的任何名称形式（含别名、显示名）匹配。
+- claude.ai 同步技能需在保留命名空间内批准：`Skill(anthropic-skills:pdf)` 精确，或 `Skill(anthropic-skills *)` 整类。
+- 工作区信任从不拦截技能的 `allowed-tools`——未信任目录中，项目技能的 hooks 与 `allowed-tools` 照常生效。
+- 组织设置 `allowManagedPermissionRulesOnly` 后，权限规则只认受管来源，项目与个人技能的 `allowed-tools` 随之被忽略（v2.1.282+）。
+
+### skillOverrides
+
+不改 SKILL.md 即可调整技能对模型和菜单的可见度，可写入任意 settings 文件；不适用于插件技能：
+
+| 取值 | 列给 Claude | `/` 菜单 |
+| --- | --- | --- |
+| `"on"`（缺省） | name + description | 显示 |
+| `"name-only"` | 仅 name | 显示 |
+| `"user-invocable-only"` | 隐藏 | 显示 |
+| `"off"` | 隐藏 | 隐藏（全名调用返回 skillOverrides 错误） |
+
+### 管理命令与上下文生命周期
+
+- 会话内实时监视技能目录，技能的增删改通常无需重启；新建**顶层**技能目录后用 `/reload-skills` 拾取，未监视目录的后续改动需再运行一次。
+- `/skill-doctor`（v2.1.252+）报告每个技能的上下文成本与使用频率，是给技能瘦身前先看的读数。
+- `/skills` 菜单按 Space 循环切换单技能可见状态，选择保存到 `.claude/settings.local.json`。
+- `disableBundledSkills: true` 关闭内置捆绑技能；与之相对，本地同名技能可覆盖它们。
+- 自动压缩后，每个已调用技能保留前 5000 token，共享 25000 token 预算（从最近调用开始填充，较旧的技能可能被整体丢弃）——这是「正文保持精简、细节放支撑文件」的上下文依据。
+
+## 最佳实践
+
+- **按 1536 预算打磨 description。** 触发场景与关键词写在前部；`when_to_use` 补充易混淆的边界（「不用于什么」），别让它挤掉核心触发词。
+- **按受众选作用域。** 个人通用技能放 `~/.claude/skills/`，团队流程技能放项目 `.claude/skills/` 随仓库提交，组织统一规范走受管设置；注意本地技能会覆盖内置捆绑命令，避免无意重名。
+- **用触发控制表达意图。** 只想手动触发的内部自动化技能设 `user-invocable: false`；重型或有副作用的技能设 `disable-model-invocation: true`；两者都设 `true` 等于把技能废掉。
+- **正文 500 行以内，细节外移。** 查表类内容拆进 `references/` 与 `scripts/`，正文只留一句引用；脚本路径用 `${CLAUDE_SKILL_DIR}` 引用，让技能目录自包含。
+- **allowed-tools 按需最小化。** 只预批技能正文确实要跑的命令与脚本；压缩预算（每技能 5000 token）说明正文越长、压缩后丢得越多。
+
+## 常见问题
+
+- 技能没有被模型自动调用
+  逐项检查：description 与 when_to_use 是否写了当前任务的触发词（合计 1536 字符截断，关键词放前部）；frontmatter 是否设了 `disable-model-invocation: true`；任务改动的文件是否落在 `paths` 的 glob 范围内；settings 里 `skillOverrides` 是否为 `"off"` 或 `"user-invocable-only"`。
+- `/` 菜单里看不到技能
+  先确认 `user-invocable` 没被设成 `false`；再查同名技能是否被更高优先级作用域覆盖（enterprise 优先于 personal，personal 优先于 project）；claude.ai 同步技能短名被占用时要用 `/anthropic-skills:<name>` 全名。
+- 调用时报 Shell command failed
+  这是 `` !`command` `` 注入的命令被权限规则拦下：渲染时不弹审批，deny 或（auto 模式外）非 allow 都会中止整个调用。把命令写进技能的 `allowed-tools` 预批；同时确认 `disableSkillShellExecution` 未开启、命令未超过 2 分钟超时。
+- 改了 SKILL.md 但行为没变
+  会话内对技能目录实时监视，保存即生效；新建的顶层技能目录需要 `/reload-skills`；settings 文件里的键值改动则需要重启会话。
+- 字段改动全部失效，但技能还在列表里
+  frontmatter YAML 解析失败时技能仍会加载，但所有字段为空——`description` 缺失导致不再自动触发，`allowed-tools` 失效导致审批回来了。重点检查语法：如 `argument-hint` 以 `[` 开头未加引号，会被解析成数组。
+
+## 总结回顾
+
+摘要：
+
+Claude Code 的技能体系由四块组成。路径上，技能分布在 enterprise、个人、项目、嵌套、附加目录、插件与 claude.ai 同步七个作用域，同名时按 enterprise 优先于 personal、personal 优先于 project 裁决，本地技能可覆盖内置捆绑命令，也优先于旧 `.claude/commands/` 目录。格式上，SKILL.md 遵循 agentskills.io 标准，Claude Code 在六字段之外扩展了触发控制（`disable-model-invocation`、`user-invocable`、`paths`）、参数（`argument-hint`、`arguments`）、工具与模型（`allowed-tools`、`disallowed-tools`、`model`、`effort`）、隔离执行（`context: fork`、`agent`、`background`）以及 `hooks`、`shell` 等字段。触发上，description 与 when_to_use 常驻上下文（合计截断 1536 字符）支撑模型自动调用，`/name` 支撑用户调用（一条消息最多链式 6 个）；调用发生时先渲染正文——shell 注入与 `${CLAUDE_SKILL_DIR}` 等变量替换——再加载执行。管控上，`Skill(name)` / `Skill(name *)` 权限规则、四档 `skillOverrides`、`/reload-skills` 与 `/skill-doctor` 负责启停、可见度与成本排查。
+
+一句话：
+
+> description 常驻上下文决定模型会不会用，frontmatter 专有字段决定还能怎么用——用户调用、参数、工具与隔离执行，都是 Claude Code 在标准之上加的控制面。
+
+知识要点：
+
+- SKILL.md 的格式约定是什么？YAML 解析失败时会发生什么？
+- 技能可以放在哪些路径？同名冲突按什么顺序裁决？
+- 哪两个字段控制「谁能调用」？两两组合出什么效果？
+- `$ARGUMENTS`、`$1` 与命名 `$range` 分别怎么替换？正文没有占位符时参数去了哪？
+- `allowed-tools` 在 Claude Code 中的确切语义是什么？它和 2.1 中标准规范里的表述差在哪？
+- `context: fork` 改变了什么？`background` 的默认值是什么？
+- `` !`command` `` 注入在什么时机执行？失败会怎样？如何预批？
+- `Skill(name)` 与 `Skill(name *)` 权限规则怎么写？`skillOverrides` 四档各控制什么？
+- 哪两个目录名是保留名？claude.ai 同步技能的调用名是什么？
+- 自动压缩后每个技能保留多少上下文？这对应哪条写作建议？
+
+## 参考资料
+
+- [Claude Code Skills 文档](https://code.claude.com/docs/en/skills.md)
+- [Claude Code Permissions 文档](https://code.claude.com/docs/en/permissions.md)
+- [Claude Code Settings 文档](https://code.claude.com/docs/en/settings.md)
+- [Claude Code Settings Reference](https://code.claude.com/docs/en/settings-reference.md)
+- [Agent Skills 规范（标准字段清单与格式真源）](https://agentskills.io/specification)

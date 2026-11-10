@@ -1,0 +1,44 @@
+{
+  "name": "team-plugins",
+  "interface": {
+    "displayName": "团队插件市场"
+  },
+  "plugins": [
+    {
+      "name": "release-notes",
+      "source": { "source": "local", "path": "./plugins/release-notes" },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "docs-search",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/example/plugins.git",
+        "path": "plugins/docs-search",
+        "ref": "main"
+      },
+      "policy": {
+        "installation": "INSTALLED_BY_DEFAULT",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Research"
+    },
+    {
+      "name": "pkg-helper",
+      "source": {
+        "source": "npm",
+        "package": "@example/pkg-helper",
+        "version": "1.2.0"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Utilities"
+    }
+  ]
+}

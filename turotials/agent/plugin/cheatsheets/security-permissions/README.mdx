@@ -1,0 +1,191 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="security-permissions" title="工程化进阶/安全与权限" name="Docs" />
+
+# 安全与权限
+
+插件安全分两层，分属两个角色。**作者侧红线**写在随包分发的配置里（`mcp.json` 与插件目录）：headers 不带密钥、`command` 保持单 token、打包文件不越插件根、`cwd` 与保留变量守规、URL 收紧到 HTTPS——违反的后果由规范失败边界分级承接。**用户侧权限控制**由各客户端提供：审批档位、权限规则、事件阻断与项目信任，决定插件运行期的动作越过边界前由谁裁决。两层互补且不可替代：红线管"随包分发的东西不能带刀"，权限管"运行期动作越界前有人拦"。读完本课，你应能按作者检查单把一份插件的安全面收干净，也能在四个客户端里找到对应的用户侧控制入口。
+
+边界：规范失败边界的完整规则（致命拒绝 / 报告并忽略 / 文件层与条目层隔离）由 [1.1 生态全景](?path=/docs/agent-plugin-ecosystem--docs)、[1.2 plugin.json](?path=/docs/plugin-manifest--docs) 与 [2.2 接入 MCP](?path=/docs/mcp-servers--docs) 承载，本课只按"违反后果"引用；各端审批与沙箱的完整配置属对应客户端课（[3.3](?path=/docs/codex-config-mcp--docs)、[4.3](?path=/docs/claude-hooks-subagents--docs)、[4.4](?path=/docs/claude-mcp-settings--docs)、[5.1](?path=/docs/opencode-config-mcp--docs)、[6.2](?path=/docs/pi-extensions--docs)），本课做横向对照并指路；分发渠道的信任分级（npm 脚本、市场来源与固定手段）属 [7.3 分发与版本](?path=/docs/distribution-versioning--docs)，本课只取安全视角。
+
+```mermaid
+flowchart TB
+  P["插件目录<br/>plugin.json · mcp.json · skills/ · 脚本"]
+  P -->|"安装 / 加载时校验<br/>违规按最窄失败边界拒绝"| A["第一层：作者侧红线（规范内，随包分发）<br/>headers 无密钥 · command 单 token<br/>路径留根内 · cwd 与保留变量 · URL HTTPS"]
+  P -->|"运行期执行<br/>stdio 子进程 · JS 扩展 · 技能脚本"| B["第二层：用户侧权限（规范外，客户端自定）<br/>Codex 审批 + 沙箱 · Claude Code permissions + hooks<br/>OpenCode permissions + policies · pi tool_call + trust"]
+  A -.->|"红线管不到运行期"| B
+  B --> R["动作裁决：放行 / 审批 / 拒绝"]
+```
+
+作者侧红线速查表（本课全部红线的回查入口；规则原文见「作者侧红线」）：
+
+| 红线 | 规则 | 写在哪 | 违反后果 |
+| --- | --- | --- | --- |
+| headers 不进密钥 | `headers` 名与值是字面值，随包分发人人可见，禁止嵌入凭据或密钥；不做占位符与环境变量展开 | `mcp.json` | 作者义务，客户端不代校验——泄漏即事实 |
+| command 保持单 token | `command` 必须是单个可执行 token（裸名或 `./` 插件相对路径），不是 shell 命令串 | `mcp.json` | 该条目无效 |
+| 路径留在插件根内 | 所有打包文件解析符号链接后必须留在插件根内；插件相对配置路径必须 `./` 开头 | 规范路径规则 | 按最窄失败边界：清单路径→拒整个插件；MCP `command` / `cwd`→条目无效；其余→拒绝该路径访问 |
+| cwd 与保留变量守规 | `cwd` 仅三种合法形态且解析后不越界；`env` 不得含 `PLUGIN_ROOT` / `PLUGIN_DATA` 键 | `mcp.json` | 该条目无效 |
+| URL 收紧到 HTTPS | 非 loopback 必须 HTTPS；不得含 userinfo 与 fragment | `mcp.json` | 该条目无效 |
+
+用户侧权限控制对照（四端顺序与 7.1–7.3 一致；完整配置见细节课）：
+
+| 客户端 | 权限控制面 | 信任模型 | 细节课 |
+| --- | --- | --- | --- |
+| Codex | `approval_policy`（granular 五类）、`sandbox_mode` 三档、destructive 工具总审批 | `[projects]` 的 `trust_level`：不受信项目跳过项目级 `.codex/` 层 | [3.3](?path=/docs/codex-config-mcp--docs) |
+| Claude Code | `permissions.{allow,deny,ask,defaultMode}`（deny→ask→allow）、hooks `permissionDecision`、`Skill(name)` 规则 | 仓库提交的 allow 规则需 workspace trust 确认；deny 与 ask 立即生效 | [4.4](?path=/docs/claude-mcp-settings--docs)、[4.3](?path=/docs/claude-hooks-subagents--docs)、[4.1](?path=/docs/claude-skills--docs) |
+| OpenCode | `permissions` 有序规则（最后匹配生效、无匹配按 `ask`）、`policies` 硬否决、`permission.evaluate` hook | MDM 托管最高不可覆盖；系统级 policies 排在项目之上 | [5.1](?path=/docs/opencode-config-mcp--docs)、[5.2](?path=/docs/opencode-agents-commands--docs)、[5.3](?path=/docs/opencode-plugins--docs) |
+| pi | `tool_call` 事件 `{ block: true, reason }` 阻断（可 `terminate`） | project trust：默认 `ask`，`defaultProjectTrust` 为 `always` / `never`；不受信项目 `.pi/` 不加载 | [6.2](?path=/docs/pi-extensions--docs)、[6.1](?path=/docs/pi-config-skills--docs) |
+
+## 作者侧红线
+
+五条红线全部来自规范对 `mcp.json` 与路径的硬性规定（MUST / MUST NOT），共同模型一句话：**`mcp.json` 与插件目录是随包分发的明文数据——市场、npm、git 每条渠道都把它原样送到用户机器上，任何人和任何工具都能读到**。所以红线只管两类事：不该进包的东西（密钥）别进来；该受约束的表达（命令、路径、URL）别越界。违反后果由规范失败边界分级承接（规则本体见 [1.2](?path=/docs/plugin-manifest--docs) 与 [2.2](?path=/docs/mcp-servers--docs)），本节只给每条红线的判断依据与替代做法。
+
+### headers 不进密钥
+
+规范原文："Plugins MUST NOT embed credentials or other secrets in `headers`"。三条依据串起来就是为什么没有例外：
+
+- `headers` 的名与值是**字面值**：规范明确客户端不得对 `url`、头名、头值做占位符或环境变量展开——写 `${API_KEY}` 只会原样发出；
+- `mcp.json` 随包分发，字面值人人可见，密钥进包就是泄漏；
+- Agent Plugins 1.0.0 **没有 OAuth 配置或可移植凭据引用字段**，认证由客户端管理；认证失败属于这台服务器的连接失败（只影响该条目），不是插件配置无效。
+
+认证走客户端侧通路，四端各有一条可复制的路：
+
+| 客户端 | 环境变量 / 命令通路 | OAuth |
+| --- | --- | --- |
+| Codex | `bearer_token_env_var`、`env_http_headers`、`http_headers_helper`（本地 HTTP） | `[mcp_servers.<名>.oauth]` 子表 |
+| Claude Code | `headersHelper` 命令、`${VAR}` 展开（凭据类名单变量在远程 url / headers 中本就不展开） | 条目 `oauth` 对象 |
+| OpenCode | `{env:VAR}` 替换 | 条目 `oauth` 对象（API-key 型设 `"oauth": false`） |
+| pi | `${VAR}` 与 `!command`、`pi mcp add --bearer-token-env-var` | 条目 `oauth` 配置 |
+
+规范还给了两条配套保护：客户端为实现 HTTP、MCP 或授权而生成的头**优先于**同名配置头；且不得经重定向或旧式 SSE 事件端点把配置头转发到不同源，除非用户明确授权。
+
+### command 保持单 token
+
+规范原文："The `command` field MUST contain a single executable token, not a shell command string"，只有两种合法形态：裸名（`npx`），或 `./` 开头的插件相对路径（`./bin/validator`）。安全意义直接：客户端不经 shell 解释命令串，把 shell 注入面从配置格式里移除——`"command": "sh -c '...'"` 这种写法本身无效。需要管道、`&&`、变量求值时，放进插件自带的脚本文件，用 `./scripts/run.sh` 启动。顺带一条边界：配置的 `PATH` 是否参与裸名解析由客户端自定，插件自带的可执行文件必须用 `./` 形态，不依赖 PATH。
+
+### 路径留在插件根内
+
+规范对路径的硬约束是"解析符号链接后必须留在插件根内"（the filesystem-resolved path MUST remain within the filesystem-resolved plugin root）：符号链接可以指向根内，但解析后越界的打包路径客户端必须拒绝；插件相对的配置路径必须 `./` 开头、按插件根解析。越界按**最窄失败边界**处理：
+
+| 越界落在哪 | 客户端行为 |
+| --- | --- |
+| `plugin.json` 里的路径非法 | 拒绝整个插件 |
+| `mcp.json` 的 `command` / `cwd` 越界 | 仅该服务器条目无效 |
+| 其余越界的插件路径 | 拒绝对该路径的访问 |
+
+这条规则有一条必须写进认知的边界：规范原文明确 containment **不沙箱插件子进程、不限制运行期提供的路径**（"They do not sandbox a plugin subprocess or restrict paths supplied at runtime"）。也就是说，红线保证"包里没夹带逃逸文件"，不保证"子进程运行期不越权"——后者是用户侧权限控制的事。
+
+### cwd 与保留变量
+
+`cwd` 省略时默认插件根；显式值只有三种合法形态：`./` 开头的插件相对路径、`${PLUGIN_ROOT}` 本身或其后代、`${PLUGIN_DATA}` 本身或其后代。先展开占位符、再解析路径：`../shared` 与 `${PLUGIN_ROOT}/../other` 形态合法但解析后越界，同样使条目无效。
+
+`${PLUGIN_ROOT}` / `${PLUGIN_DATA}` 是两个保留变量：客户端强制注入每个 stdio 子进程环境（先叠加配置 `env`，再注入保留变量），`env` 里出现任一键即条目无效——插件不能覆盖。占位符只在 `args` 每个字符串元素、`env` 值和 `cwd` 里做单次非递归展开；`command`、`env` 键、`url` 与 `headers` 一律保持字面（展开规则的完整表见 [2.2 接入 MCP](?path=/docs/mcp-servers--docs)）。作者侧的用法结论：写文件用 `${PLUGIN_DATA}`（跨插件更新保留），`${PLUGIN_ROOT}` 只当只读输入。
+
+### URL 收紧到 HTTPS
+
+`url` 必须是绝对 HTTP 或 HTTPS URL，不得包含用户信息（userinfo）与 fragment；**非 loopback 端点必须 HTTPS**——只有 host 恰为 `localhost` 或 loopback IP 字面量时才允许明文 HTTP。`url` 不做占位符与环境变量展开，写什么连什么。这条红线把"远程服务器连接"的最低安全线固定在传输层，认证层的事交给上一节的客户端侧通路。
+
+## 用户侧权限控制
+
+与作者侧不同，**权限与沙箱整体在 Agent Plugins 规范之外**，由各客户端自定——四端机制完全不同，但回答同一个问题：插件（及其 MCP 工具、技能、扩展）发起的动作，越过边界前由谁裁决。本节给每端最小事实与判断，完整档位、键与命令见细节课。
+
+### Codex
+
+- **沙箱定技术边界，审批决定越界前问不问。** `sandbox_mode` 三档：`read-only`（只读）/ `workspace-write`（工作区内可写，可写根内 `.git`、`.agents`、`.codex`、`.aws` 保持只读）/ `danger-full-access`（无限制）。
+- `approval_policy`：`"on-request"` 交互档（越界动作请求批准）、`"never"` 非交互档；granular 形式把五类提示分别放行或自动拒绝——`sandbox_approval`、`rules`、`mcp_elicitations`、`request_permissions`、`skill_approval`（`true` 该类提示可出现，`false` 自动拒绝）。
+- **信任决定项目层去留**：`[projects."路径"] trust_level = "untrusted"` 时整个项目级 `.codex/` 层（config、hooks、rules）被跳过，命令需要审批除非执行策略规则放行。
+- 一条硬规则：destructive 注解的 MCP 工具调用**总是**需要审批（read 注解优先），与档位取值无关。
+
+细节见 [3.3 Codex 配置与 MCP](?path=/docs/codex-config-mcp--docs)。
+
+### Claude Code
+
+- **permissions 三列表静态裁决**：`deny` / `ask` / `allow` 按 deny→ask→allow 首条命中生效；deny 来自任何作用域都压过 allow（包括 CLI 标志）——它是唯一可靠的兜底层。`defaultMode` 中的 `auto` 与 `bypassPermissions` 只接受 user / managed 层或 CLI 标志，project / local 文件里无效。
+- **hooks 是过程级兜底**：`PreToolUse` 返回 `permissionDecision`（`allow` / `deny` / `ask` / `defer`，必须放进 `hookSpecificOutput`）；同一事件多个权限类决定按最严格生效（deny > defer > ask > allow）。
+- **技能用 Skill 规则管控**：`Skill(name)` 精确、`Skill(name *)` 前缀、`Skill(skill:<name>)` 按任何名称形式匹配，都可写入 allow 或 deny；deny `Skill` 禁用全部技能。
+- **trust 决定 allow 的生效时机**：提交进仓库的 settings 中，`allow` 规则与 `additionalDirectories` 要等 workspace trust 确认后才生效，`deny` 与 `ask` 立即生效。
+
+细节见 [4.4 MCP 与 settings](?path=/docs/claude-mcp-settings--docs)、[4.3 Hooks 与子代理](?path=/docs/claude-hooks-subagents--docs)、[4.1 Claude Code Skills](?path=/docs/claude-skills--docs)。
+
+### OpenCode
+
+- **permissions 是有序规则** `{action, resource, effect}`：**最后匹配生效**、没有规则匹配时按 `ask`；agent 的 permissions 追加在全局规则之后——所以宽规则在前、例外在后。
+- **policies 是最后硬否决**：有序 allow/deny，action 是封闭枚举（`provider.use`、`tool.use`、`mcp.use`、`skill.use`、`plugin.use` 等），系统级 policies 排在全局与项目之上；`enabled` / `disabled` 只是声明开关，真正禁用 provider、MCP、agent 或插件要靠 policies。
+- **插件层兜底**：`permission.evaluate` hook 设 `event.effect`（`allow` / `ask` / `deny`）与 `message` 裁决流到插件层的请求；配置里显式写死的 deny 不会到达这个 hook。
+- MDM 托管设置（域 `ai.opencode.managed`）优先级最高，用户与项目都覆盖不了。
+
+细节见 [5.1 OpenCode 配置与 MCP](?path=/docs/opencode-config-mcp--docs)、[5.2 Agents 与 Commands](?path=/docs/opencode-agents-commands--docs)、[5.3 JavaScript 插件](?path=/docs/opencode-plugins--docs)。
+
+### pi
+
+- **极简路线**：不设内置权限弹窗，启用的工具直接以 pi 进程的操作系统权限执行——项目资源的闸门是 project trust。
+- **阻断靠扩展**：`tool_call` 事件在每次工具调用前触发，返回 `{ block: true, reason? }` 拦截本次调用（可加 `terminate: true` 结束整轮），`event.input` 可原地改写；门控 handler 失败时应 fail closed（拒绝而不是放行）。
+- **project trust**：默认 `ask`（首次进入项目时询问）；`defaultProjectTrust` 设 `always` / `never`（仅用户级 settings 生效）；不受信项目 `.pi/` 整体不加载，`never` 时**静默跳过**——唯一例外是 `sessionDir`（trust 之前就要读它定位会话）。
+- 全局与 CLI 扩展可用 `project_trust` 事件参与信任决策（返回 `{ trusted: yes / no / undecided }`）。
+
+细节见 [6.2 pi Extensions](?path=/docs/pi-extensions--docs)、[6.1 pi 配置与 Skills](?path=/docs/pi-config-skills--docs)。
+
+## 安装时风险点
+
+安装期的安全结论在 [7.3 分发与版本](?path=/docs/distribution-versioning--docs) 已核实，这里收拢成安全视角的三条：
+
+- **npm 渠道封的是安装期执行，不是运行期。** Codex 下载 npm 包不执行生命周期脚本，Claude Code 的 npm 来源安装脚本永不执行；但插件本体的代码——stdio MCP 子进程、OpenCode 的 JS 插件、pi 的扩展——在运行期照常以用户权限执行。装得安全不等于跑得安全。
+- **市场信任分级影响自动更新面。** Claude Code 自动更新按市场分级：官方市场与 claude.ai 市场默认开启，社区、第三方与本地市场默认关闭；pi 的 `pi.dev/packages` 画廊按 npm 关键词 `pi-package` 收录。第三方市场条目该不该信、怎么固定，属 [4.2](?path=/docs/claude-plugins--docs) 与 [7.3](?path=/docs/distribution-versioning--docs)。
+- **作者侧的对应义务**是按信任模型选渠道：面向不受信用户分发时选 npm（安装期不执行脚本）或 `archive` + `sha256`，外部 git 来源用 `sha` 而非分支（渠道选择见 [7.3](?path=/docs/distribution-versioning--docs)）。
+
+## 最佳实践
+
+作者安全检查单，发布前逐项过一遍（每项都能在红线小节找到依据）：
+
+- **headers 只留非敏感头。** token 走客户端侧通路（按四端对照表选择），也不要写 `${VAR}` 期待展开——headers 不做任何展开，写什么发什么。
+- **`command` 单 token。** 插件自带可执行文件用 `./` 相对路径；shell 逻辑（管道、`&&`、变量求值）放进脚本文件再启动。
+- **打包文件自检。** 用 `git ls-files` 或等价方式核对插件内全部文件——含符号链接的解析目标——都留在插件根内。
+- **`cwd` 只用三种合法形态。** 子进程要写文件就写 `${PLUGIN_DATA}`（跨更新保留且专属本插件实例），不指向插件根之外。
+- **`env` 不含 `PLUGIN_ROOT` / `PLUGIN_DATA`。** 两个保留变量由客户端强制注入，写进 `env` 只会让条目无效。
+- **URL 全 HTTPS（loopback 除外），无 userinfo 与 fragment。**
+- **不依赖 PATH 参与裸名解析**——是否参与由客户端自定，依赖它不可移植。
+- **副作用如实声明。** 用户端的审批策略依赖声明收口：Codex 的 destructive 注解工具总是审批，Claude Code 与 OpenCode 的 deny / policies 规则按工具与服务器名匹配——描述不实，用户就收不准。
+- **按信任模型选分发渠道**（npm / archive + sha256 / git sha），见 [7.3](?path=/docs/distribution-versioning--docs)。
+
+## 常见问题
+
+- headers 里写了 token，客户端没报错、服务器也连通了
+  红线是作者义务，不是客户端校验义务：规范禁止在 `headers` 里嵌凭据，但客户端不会替你检查。密钥随 `mcp.json` 进了市场、npm 或 git，就等于公开了。处理：把值移到客户端侧认证通路（见「headers 不进密钥」的四端对照表），`headers` 只留非敏感头；同时记住即使配置头生效，客户端生成的认证头也优先于同名配置头——行为可能随时被客户端接管。
+- 规范红线全过了，插件是不是就安全了
+  不是。containment 规则明确只管"插件包供给的文件"，不沙箱子进程、不限制运行期路径；stdio 子进程以用户 OS 权限运行，OpenCode 的 JS 插件与 pi 的扩展更是运行在客户端进程内、拥有同等权限。运行期风险要靠用户侧权限控制收口（Codex 沙箱与审批、Claude Code permissions 与 hooks、OpenCode permissions 与 policies、pi 的 `tool_call` 阻断），这正是两层模型缺一不可的原因。
+- 项目里的插件资源（`.pi/`、`.codex/`、`.claude/` 配置）不生效
+  先查信任拦截，再查配置本身：pi 在 `defaultProjectTrust = "never"` 时静默跳过项目 `.pi/`；Codex 不受信项目跳过整个项目级 `.codex/` 层；Claude Code 提交进仓库的 `allow` 规则要等 workspace trust 确认后才生效（`deny` 与 `ask` 不等）。三类拦截都可能表现为"配置明明在却没效果"，确认信任状态是排查第一步。
+
+## 总结回顾
+
+摘要：
+
+插件安全是两层模型。作者侧红线来自规范对随包分发内容的硬性规定：`mcp.json` 的 `headers` 是字面值且禁止嵌密钥（认证由客户端管理，走环境变量、OAuth 或 helper 命令）；`command` 是单个可执行 token 而非 shell 命令串，把 shell 注入面移出配置格式；所有打包文件解析符号链接后必须留在插件根内，越界按最窄失败边界处理（清单路径拒整个插件、MCP `command`/`cwd` 条目无效、其余拒绝该路径访问），且 containment 明确不沙箱子进程、不管运行期路径；`cwd` 只有三种合法形态、`env` 不得含保留变量 `PLUGIN_ROOT` / `PLUGIN_DATA`、占位符只展开于 `args` 元素 / `env` 值 / `cwd`；远程 URL 非 loopback 必须 HTTPS 且无 userinfo 与 fragment。用户侧权限与沙箱整体在规范之外：Codex 用 `sandbox_mode` 三档加 `approval_policy`（granular 五类）加 `[projects]` 信任；Claude Code 用 `permissions` 三列表（deny→ask→allow）加 hooks `permissionDecision` 加 `Skill(name)` 规则，仓库 allow 规则等 trust 生效；OpenCode 用最后匹配生效的有序 `permissions` 加 `policies` 硬否决加 `permission.evaluate` 插件兜底；pi 无内置弹窗，靠扩展 `tool_call` 事件阻断加 project trust 闸门。安装期 npm 渠道不执行生命周期脚本只封安装期执行，插件本体代码运行期照常以用户权限跑。
+
+一句话：
+
+> 作者侧红线管"随包分发的东西不能带刀"，用户侧权限管"运行期动作越界前谁来拦"——两层都到位，安全才闭环。
+
+知识要点：
+
+- 五条作者侧红线各是什么？各写在哪个文件、违反落在哪个失败层级？
+- 为什么 `headers` 禁止密钥？1.0.0 的认证由谁管理？四端各走什么通路？
+- 路径越界的最窄失败边界怎么判？containment 规则明确不覆盖什么？
+- `cwd` 的三种合法形态是什么？"形态合法但解析后越界"会怎样？保留变量能否覆盖？
+- 四端各自的权限控制面与裁决顺序是什么？"最后匹配生效"和"deny 压过 allow"分别属于哪端？
+- npm 渠道安装期不执行脚本意味着什么？为什么"装得安全"不等于"跑得安全"？
+- 用户的作者安全检查单有哪几项？副作用声明如何影响用户端审批策略？
+
+## 参考资料
+
+- [Agent Plugins 规范 v1.0.0（specification.md；2026-11-10 核实：路径安全与最窄失败边界、headers 密钥红线、command 单 token、cwd 与保留变量、URL 规则、"不沙箱子进程"边界）](https://agent-plugins.org/specification.md)
+- [Agent approvals & security — Codex 官方文档（2026-11-10 核实：granular 审批五类、`trust_level = "untrusted"` 禁用项目本地配置）](https://learn.chatgpt.com/docs/agent-approvals-security)
+- [Configuration reference — Codex 官方文档（`approval_policy` / `sandbox_mode` / `[projects]`）](https://learn.chatgpt.com/docs/config-file/config-reference)
+- [Claude Code 权限（Permissions；deny→ask→allow、defaultMode 层级限制、workspace trust）](https://code.claude.com/docs/en/permissions.md)
+- [Claude Code Hooks 参考（`permissionDecision` 四值与 `hookSpecificOutput`）](https://code.claude.com/docs/en/hooks.md)
+- [Claude Code Skills 文档（`Skill(name)` 权限规则）](https://code.claude.com/docs/en/skills.md)
+- [Config — OpenCode 官方文档（有序 permissions、policies、MDM 托管）](https://opencode.ai/docs/config/)
+- [Plugins — OpenCode 官方文档（`permission.evaluate` hook）](https://opencode.ai/docs/plugins/)
+- [Extensions — pi 官方文档（`tool_call` 阻断）](https://pi.dev/docs/latest/extensions)
+- [Configuration — pi coding-agent 文档（project trust 与 `defaultProjectTrust`）](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/configuration.md)
+- [Build plugins — OpenAI 开发者文档（npm 渠道不执行生命周期脚本）](https://developers.openai.com/plugins/build/plugins)

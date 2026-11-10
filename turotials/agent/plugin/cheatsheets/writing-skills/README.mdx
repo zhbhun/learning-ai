@@ -1,0 +1,257 @@
+import { Canvas, Controls, Meta } from '@storybook/addon-docs/blocks';
+import * as WritingSkills from './writing-skills.stories';
+
+<Meta of={WritingSkills} name="Docs" />
+
+# 编写 Skills
+
+一个技能（skill）就是让代理按需获得一项能力的最小单元：一个目录，加一份必需的 SKILL.md。技能格式的真源是 Agent Skills 规范（agentskills.io）：frontmatter 声明身份与触发时机，正文写执行指令，其余文件按需加载。Agent Plugins 规范不复述这套格式——它只规定技能放在插件的 `skills/` 一层、单个技能不合规时跳过它继续加载其余。
+
+读完本课，你应能写出一份合规的 SKILL.md，把细节组织进 `scripts/`、`references/`、`assets/`，并对任意 frontmatter 给出合规判定。「校验 frontmatter」小节的校验器暴露了全部六个规范字段，本文所有判定规则都能在那里逐条触发。
+
+```mermaid
+flowchart LR
+  P["Agent Plugins 规范<br/>只管发现与失败隔离"] --> SK
+  subgraph SK["Agent Skills 规范：定义 SKILL.md 格式"]
+    A["① frontmatter<br/>name + description<br/>启动时全量加载"] -->|"激活时加载"| B["② SKILL.md 正文<br/>建议不超过 500 行"]
+    B -->|"按需读取"| C["③ scripts / references / assets"]
+  end
+```
+
+frontmatter 没有默认值的概念：可选字段未写即视为未声明，全部约束集中在下表：
+
+| 字段 | 必填 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `name` | 必填 | 1–64 字符；仅小写字母、数字、连字符；不以连字符开头或结尾；无连续 `--`；必须与所在目录名一致 | 技能身份标识 |
+| `description` | 必填 | 1–1024 字符，非空 | 说明「做什么 + 何时用」，是代理判断是否触发的依据 |
+| `license` | 可选 | 字符串 | 许可名称或指向捆绑许可文件的引用，建议保持简短 |
+| `compatibility` | 可选 | 提供时 1–500 字符 | 仅在技能有具体环境要求时填写（目标产品、系统包、网络访问等）；多数技能不需要 |
+| `metadata` | 可选 | string→string 映射 | 客户端自定义元数据的入口；建议键名足够独特以避免冲突 |
+| `allowed-tools` | 可选 | 空格分隔的工具字符串 | 实验性：预批准工具，各实现支持程度不一 |
+
+## 快速上手
+
+最小合规技能 = 与 name 同名的目录 + 一份只含两个必填字段的 SKILL.md：
+
+```bash
+mkdir release-notes
+```
+
+在 `release-notes/SKILL.md` 中写入：
+
+```markdown
+---
+name: release-notes
+description: 根据 git log 与版本标签生成发布说明草稿。当用户提到发布说明、changelog 或版本总结时使用。
+---
+```
+
+用官方参考校验器验证：
+
+```bash
+skills-ref validate ./release-notes
+```
+
+通过后这个目录就是一个技能：遵循 Agent Skills 的客户端都会在启动时加载它的 name 与 description，激活后才读取正文。本课目录下随附的 release-notes/ 就是在这个最小技能上补齐 `scripts/`、`references/`、`assets/` 的完整示例。
+
+## 渐进式披露
+
+代理不是一次性读完技能，而是分三层按需加载。这个模型决定写作时的放料位置：
+
+| 层 | 内容 | 加载时机 | 体量参考 |
+| --- | --- | --- | --- |
+| ① 元数据 | `name` + `description` | 代理启动时，对所有技能全量加载 | 每个技能约 100 tokens |
+| ② 正文 | SKILL.md 去掉 frontmatter 后的 Markdown | 代理决定激活该技能后 | 建议不超过约 5000 tokens、500 行 |
+| ③ 资源 | `scripts/`、`references/`、`assets/` 等文件 | 任务确实需要时才读取 | 无硬性上限，单文件宜小 |
+
+三层各有一条写作推论：
+
+- **description 是唯一常驻的触发面。** 它的价值不在文采，而在让代理在众多技能里选对这一个。
+- **正文只放激活后执行任务需要的指令。** 规范建议组织为操作步骤、输入输出示例与常见边界情况。
+- **细节外移。** 正文逼近 500 行时，把查表类内容拆进 `references/`，正文里只留一句引用。
+
+## frontmatter 字段
+
+frontmatter 是 SKILL.md 顶部的 YAML 键值映射，规范只定义开场参考表中的六个字段。写法上没有更多花样：标量直接写，映射缩进两格；要留意的是字符串值会被 YAML 解析成什么类型（最典型的就是数字）。规范之外的键怎么处理，规范没有定义——面向可移植分发的技能只写这六个字段，原因见「可移植性边界」。
+
+### name：与目录同名
+
+name 是技能的身份标识，约束有五条：1–64 字符；仅小写字母 `a-z`、数字 `0-9` 和连字符 `-`；不能以连字符开头或结尾；不允许连续的 `--`；必须与 SKILL.md 所在目录的名字一致。
+
+| 合法 | 非法 | 非法原因 |
+| --- | --- | --- |
+| `pdf-processing` | `PDF-Processing` | 含大写字母 |
+| `data-analysis` | `-pdf` | 以连字符开头 |
+| `code-review` | `pdf--processing` | 连续连字符 |
+| `a` | `release.notes` | 句点不在字符集内 |
+
+最后一条「与目录同名」是它和 [1.2 plugin.json](?path=/docs/plugin-manifest--docs) 的 name 最大的不同：清单的 name 允许句点、只约束自身，而技能的 name 绑定文件系统——SKILL.md 位于 `release-notes/` 目录，frontmatter 就必须写 `name: release-notes`。重命名技能时目录和字段要一起改，否则客户端会判定该技能不合规并跳过它。
+
+### description：触发依据
+
+description 必填、非空、上限 1024 字符。规范对写法的要求是：既说明做什么（what），也说明何时用（when），并包含能帮助代理匹配任务的关键词。规范给的一组对照：
+
+- 好：`Extracts text and tables from PDF files, fills PDF forms, and merges multiple PDFs. Use when working with PDF documents or when the user mentions PDFs, forms, or document extraction.`
+- 差：`Helps with PDFs.`
+
+差距在于：启动时加载的只有这约 100 tokens，代理要靠它决定是否激活这个技能——「何时用」写成具体触发场景，命中率远高于一句泛泛的功能概括。
+
+### license 与 compatibility
+
+两个字段都是可选字符串，写了也不校验语法：
+
+- `license`：许可名称，或指向技能目录里捆绑的许可文件。规范建议保持简短，例如 `Proprietary. LICENSE.txt has complete terms`。
+- `compatibility`：环境要求说明，提供时 1–500 字符，可写目标产品、系统包、网络访问需求等。规范明确提示：多数技能不需要这个字段，没有特殊环境就别写。
+
+### metadata：值必须是字符串
+
+metadata 是留给客户端存放自有属性的键值映射，规范只有一条硬约束：**键和值都必须是字符串**。最常见的坑在 YAML 的类型解析：
+
+```yaml
+metadata:
+  version: "1.0"   # 字符串，合规
+  version: 1.0     # YAML 解析为浮点数，不合规
+```
+
+所以版本号这类看似数字的值要加引号。另一个建议来自规范原文：键名取得足够独特（比如带上项目前缀），避免不同技能或客户端写入同名键时互相覆盖。
+
+### allowed-tools：实验性
+
+可选，值是一个空格分隔的工具列表字符串，声明该技能可以不经确认使用的预批准工具：
+
+```yaml
+allowed-tools: Bash(git:*) Bash(jq:*) Read
+```
+
+字段本身在规范里，但规范标注了 Experimental——各客户端对它的支持程度不一，依赖它做权限控制前先确认目标客户端的行为。
+
+## 校验 frontmatter
+
+判定只有两档：**合规**（客户端加载该技能）与**不合规**（客户端跳过该技能，继续加载其余——隔离规则见下一节）。写法类建议（如描述过短、非规范字段）不计入判定，单独以「建议」列出。
+
+下面的校验器暴露了全部六个规范字段与「所在目录名」。调整任意输入，横幅、读数与右侧的 frontmatter 预览即时更新；预览显示的键值行就是被判定的对象，字符串值在 YAML 里有歧义时会显示引号：
+
+<Canvas of={WritingSkills.Interactive} />
+<Controls of={WritingSkills.Interactive} />
+
+可观察证据表——从默认内容出发核对判定：
+
+| 在 Controls 中操作 | 预期判定 | 判定原因 |
+| --- | --- | --- |
+| 什么都不改 | 合规 | 六字段全部符合规范，name 与目录一致 |
+| 「所在目录名」改为 `release-notes-v2` | 不合规 | name 必须与所在目录名一致 |
+| name 改为 `Release-Notes` | 不合规 | 含大写字母，字符集只有小写字母、数字、连字符 |
+| name 改为 `release.notes` | 不合规 | 句点不在字符集内（plugin.json 的 name 允许句点，SKILL.md 不允许） |
+| name 改为 `-release` | 不合规 | 不能以连字符开头 |
+| name 改为 `release--notes` | 不合规 | 不允许连续连字符 |
+| 清空 name | 不合规 | 缺少必填字段 |
+| 清空 description | 不合规 | 缺少必填字段 |
+| description 改为 `帮助处理 PDF。` | 合规 + 1 条建议 | 类型与长度合法；过短只触发写法建议 |
+| metadata 中把 `"1.0"` 改为数字 `1.0`（去掉引号） | 不合规 | metadata 值必须是字符串：YAML 会把不加引号的 1.0 解析为数字 |
+| metadata 中把 `author` 的值改为 `42` | 不合规 | 同上：值必须是字符串 |
+| 「额外字段名」填入 `when_to_use` | 合规 + 1 条建议 | 非规范字段不参与判定，只给可移植性建议 |
+| compatibility 粘贴超过 500 字符的文本 | 不合规 | 超出 500 字符上限 |
+
+校验器只实现规范规则，不含任何客户端私有扩展；交付前的最终判定用官方 CLI：`skills-ref validate ./my-skill`（见参考资料）。
+
+## 正文与目录约定
+
+正文（frontmatter 之后的 Markdown）没有格式限制——规范原文是「写任何有助于代理执行任务的内容」。推荐组织成操作步骤、输入输出示例与边界情况；单个文件建议不超过 500 行，更长的内容拆到资源文件。
+
+### 约定目录
+
+`scripts/`、`references/`、`assets/` 是规范的推荐惯例，不是白名单——技能目录可以放任何其他文件或目录。技能唯一必需的文件是 SKILL.md。
+
+| 目录 | 放什么 | 何时被读 |
+| --- | --- | --- |
+| `scripts/` | 可执行代码（Python、Bash、JavaScript 等，取决于客户端环境） | 需要执行时；脚本应自包含或写清依赖 |
+| `references/` | 按需查阅的文档（如 REFERENCE.md、领域资料） | 需要细节时；单文件保持聚焦，越小越省上下文 |
+| `assets/` | 静态资源：模板、图片、数据文件 | 使用时 |
+
+本课随附的 release-notes/ 三类都有：`scripts/collect-changes.sh` 产出原始提交数据，`references/FORMAT.md` 规定条目措辞，`assets/release-template.md` 提供骨架。
+
+### 文件引用
+
+在正文里引用其他文件时，使用相对技能根目录的路径：
+
+```markdown
+参见 [the reference guide](references/REFERENCE.md)。
+
+运行提取脚本：scripts/extract.py
+```
+
+建议只引用一层深：references 里再套 references 的嵌套链，代理每跳一层都要多一次按需读取，容易断在半路。
+
+## 发现与失败隔离
+
+Agent Plugins 规范对 skills 只管两件事：在哪发现，失败怎么隔离。SKILL.md 的格式、frontmatter 字段与目录布局，规范原文把真源完全交给 Agent Skills 规范。
+
+发现规则两条：
+
+- 固定位置 `skills/`：只看它的直接子目录，规范明确要求不递归搜索更深层。
+- 直接子目录中存在名为 SKILL.md 的常规文件时，该目录被当作一个技能。
+
+失败隔离规则三条：
+
+| 情形 | 客户端行为 |
+| --- | --- |
+| 单个技能不符合 Agent Skills 规范 | 跳过该技能，继续加载其余技能与组件类型，并应报告该技能 |
+| `skills/` 缺失 | 不算错误，插件仍然有效 |
+| `skills/` 存在但不是目录 | 仅 skills 组件类型失效；MCP 服务器等其他组件照常加载 |
+
+另有一条边界来自路径约束：SKILL.md 若被符号链接等方式解析到插件根目录之外，客户端必须跳过该技能。
+
+这与 [1.2 plugin.json](?path=/docs/plugin-manifest--docs) 的失败边界是两层不同的机制：清单违规拒绝整个插件，技能违规只牺牲这一个技能。标准用这条边界把「插件可用性」与「单个技能的质量」解耦——写一个坏技能不会拖垮同插件的其他组件。
+
+## 可移植性边界
+
+Agent Skills 是各客户端共同实现的可移植核心；在这六个标准字段之上，各客户端有自己的专有增量：
+
+| 客户端 | 专有扩展 | 详见 |
+| --- | --- | --- |
+| Claude Code | frontmatter 增加 `when_to_use` 等专有字段 | [4.1 Claude Code Skills](?path=/docs/claude-skills--docs) |
+| Codex | `agents/openai.yaml` 侧车文件（界面元数据、调用策略、依赖声明） | [3.1 Codex Skills](?path=/docs/codex-skills--docs) |
+
+本课只写规范字段。需要客户端专有能力时，把它当作可移植性代价来权衡：拿到不支持的客户端，行为由该客户端自行决定（忽略或报错都可能）。
+
+## 最佳实践
+
+- **先问「什么时候需要知道」，再决定放哪一层。** 触发条件写进 description；执行步骤写进正文；查表细节进 `references/`。放错层的表现是反向的：细节堵在 description 里挤占触发匹配，正文里堆满用不到的参考资料。
+- **description 用任务会出现的词。** 写第三人称的动作与触发场景（「提取……当用户提到……时使用」），不复述 name——代理已经能看到 name。
+- **name 与目录名当作一个整体维护。** 两处不一致就是不合规，重命名或复制技能模板时同步改。
+
+## 常见问题
+
+- 把技能放进了 `skills/` 的下级目录（如 `skills/group/skill-a/SKILL.md`），客户端没有加载它。
+  客户端只扫描 `skills/` 的直接子目录，不递归搜索：把 `skill-a/` 提升为 `skills/` 的直接子目录。嵌套层里的 SKILL.md 不会被发现，也不算「被隔离的坏技能」。
+- frontmatter 里写了客户端专有字段（如 `when_to_use`），换一个客户端会怎样？
+  Agent Skills 规范不定义未知字段的处理方式，各客户端自行决定：支持它的会使用，不支持的可能忽略，也可能报错。面向多端分发的技能只写六个规范字段，专有能力交给对应客户端的承载方式（见「可移植性边界」）。
+
+## 总结回顾
+
+摘要：
+
+一个技能就是一个目录加一份必需的 SKILL.md，格式真源是 Agent Skills 规范；Agent Plugins 只规定 `skills/` 一层发现与失败隔离。渐进式披露把内容分三层：启动时全量加载的 name 与 description（约 100 tokens）、激活时加载的正文（建议不超过 500 行）、按需读取的 `scripts/`/`references/`/`assets/` 资源。frontmatter 共六个字段：name（1–64 字符、小写字母数字与连字符、与目录同名）和 description（1–1024 字符、写做什么与何时用）必填，license、compatibility（1–500）、metadata（值必须是字符串）、allowed-tools（实验性）可选。判定只有合规与不合规两档，客户端对不合规技能的处置是跳过它、继续加载其余——单个技能的质量与插件可用性由此解耦。
+
+一句话：
+
+> frontmatter 是技能唯一的常驻门面：name 与目录同名，description 决定触发，其余一切按需加载。
+
+知识要点：
+
+- 一个技能目录最少需要什么？哪些目录与文件是可选的？
+- name 的字符集、长度与目录约束分别是什么？它与 plugin.json 的 name 差在哪？
+- description 的长度上限与写法要求是什么？为什么它是整份技能里最值得打磨的字段？
+- metadata 的值有什么类型要求？YAML 里 `version: 1.0` 会发生什么？
+- 渐进式披露的三层各在什么时机加载、体量参考是多少？
+- 单个技能不合规、`skills/` 缺失、`skills/` 不是目录时，客户端分别怎么处理？
+- 哪些能力属于客户端专有扩展，不在六个规范字段之内？
+
+## 参考资料
+
+- [Agent Skills 规范](https://agentskills.io/specification)
+- [Agent Plugins 插件作者指南：Skills](https://agent-plugins.org/plugin-authors/skills.md)
+- [Agent Plugins v1.0.0 规范文本（skills 章节与失败边界）](https://agent-plugins.org/specification.md)
+- [skills-ref 校验工具（agentskills/agentskills）](https://github.com/agentskills/agentskills)
+- [Claude Code Skills 文档（专有 frontmatter 扩展示例）](https://code.claude.com/docs/en/skills.md)
+- [Codex Skills 文档（agents/openai.yaml 侧车文件）](https://learn.chatgpt.com/docs/build-skills)

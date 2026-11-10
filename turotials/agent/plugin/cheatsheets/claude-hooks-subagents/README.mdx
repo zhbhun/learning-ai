@@ -1,0 +1,366 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="claude-hooks-subagents" title="Claude Code 客户端/Hooks 与子代理" name="Docs" />
+
+# Hooks 与子代理
+
+Claude Code 的行为扩展有两条过程级通道。**Hooks** 在会话生命周期的固定检查点运行你定义的处理单元——shell 命令、HTTP 调用、单次 LLM 判定——用确定性控制补上模型判断的不可靠处：该拦的工具调用一定能拦下，该注入的上下文每次都会注入。**子代理（subagents）** 用 Markdown + frontmatter 定义带独立上下文窗口的专用助手，把检索、评审一类多步任务分流出去，主对话只收结论。两条通道都以纯文件配置生效：hooks 写进 settings 或组件 frontmatter，子代理放进 `.claude/agents/` 即被发现。读完本课你应能预测：一个 exit 2 的 `PreToolUse` 脚本会拦下对受保护文件的编辑；一个 description 写清触发时机的 `code-reviewer.md` 会在改完代码后自动被委派。
+
+边界：Skills 的编写与触发见 [4.1 Claude Code Skills](?path=/docs/claude-skills--docs)；hooks 与 agents 如何打进插件分发见 [4.2 Claude Code 插件与市场](?path=/docs/claude-plugins--docs)，本课只在配置位置处指路；MCP 服务器配置与 settings.json 权限体系见 [4.4 MCP 与 settings](?path=/docs/claude-mcp-settings--docs)。
+
+一轮对话里两个机制的挂载点：
+
+```mermaid
+flowchart TB
+  A["用户提交提示<br/>UserPromptSubmit"] --> B["Claude 准备调用工具<br/>PreToolUse"]
+  B --> C["工具执行<br/>PostToolUse / PostToolUseFailure"]
+  C --> D["Claude 结束响应<br/>Stop"]
+  B -. 任务适合独立上下文 .-> E["子代理运行<br/>SubagentStart"]
+  E -. 结束回报 .-> F["SubagentStop"]
+```
+
+最常用的事件与子代理字段先放在这里供回查；全部事件见「事件全集」，字段机制见「子代理」。
+
+**常用事件**：
+
+| 事件 | 触发时机 | 可否阻断 |
+| --- | --- | --- |
+| `PreToolUse` | 工具调用执行前 | 可：exit 2 或 `permissionDecision` |
+| `PostToolUse` | 工具成功执行后 | 否：stderr 反馈给 Claude，但不能撤销已执行动作 |
+| `UserPromptSubmit` | 提示提交后、Claude 处理前 | 可：拦下整条提示 |
+| `SessionStart` | 会话开始或恢复（startup/resume/clear/compact/fork） | 否：stdout 可注入上下文 |
+| `Stop` | Claude 完成本轮响应 | 可：阻止停止、继续对话 |
+| `SubagentStop` | 子代理结束 | 可 |
+| `PermissionRequest` | 工具需要权限决定 | 仅 JSON `decision` 对象：exit 2 不生效 |
+| `Notification` | 发送通知时 | 否 |
+| `PreCompact` | 上下文压缩前 | 可 |
+| `FileChanged` | 被监视文件变化（如 `.envrc`、`.env`） | 否 |
+
+**子代理 frontmatter 字段**：
+
+| 字段 | 作用 | 默认与取值 |
+| --- | --- | --- |
+| `name`（必需） | 名称与调用名 | ≤256 字符，不含 `:`，不以 `-` 开头 |
+| `description`（必需） | 驱动自动委派的时机说明 | 缺失时文件被静默跳过 |
+| `tools` | 工具白名单 | 省略 = 继承全部工具 |
+| `disallowedTools` | 拒绝列表 | 先于 `tools` 解析 |
+| `model` | 运行模型 | 主对话模型；`sonnet` / `opus` / `haiku` / `inherit` 或完整模型 ID |
+| `permissionMode` | 权限模式 | `default`；另 `acceptEdits` / `plan` / `auto` / `dontAsk` / `bypassPermissions` |
+| `maxTurns` | 回合上限 | 超限输出标记 partial，可续跑 |
+| `memory` | 持久记忆作用域 | `user` / `project` / `local` |
+| `isolation` | 文件隔离 | `worktree` = 独立 git 副本，无改动自动清理 |
+| `effort` | 推理努力档位 | `low` / `medium` / `high` / `xhigh` / `max` |
+| `skills` | 预载技能全文 | 最多 32 个 |
+| `hooks` | 仅该子代理运行期间生效的 hooks | 插件子代理忽略 |
+| `mcpServers` | MCP 定义或引用 | 插件子代理忽略 |
+| `background` | Claude 等待时仍留在后台 | `true` 开启 |
+| `omitClaudeMd` | 跳过 CLAUDE.md | `true` 开启；托管策略文件仍加载 |
+| `color` | 界面标识色 | `red` / `blue` / `green` / `yellow` / `purple` / `orange` / `pink` / `cyan` |
+| `initialPrompt` | 作为主会话代理时的首条用户消息 | — |
+| `autoCompactWindow` | 自动压缩窗口 token 数 | 100000–1000000 |
+| `experimental` | 实验字段 | 如 `cacheTtl: 5m` |
+
+## 快速上手
+
+三步给项目装上"受保护文件"守卫，观察 exit 2 阻断协议：
+
+1. 把这段并入项目根的 `.claude/settings.json`（`hooks` 键与既有键并列；命令内联，不需要脚本文件）：
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -r '.tool_input.file_path' | grep -qE '\\.env$' && { echo '受保护文件：禁止编辑 .env' >&2; exit 2; } || exit 0"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+2. 新开 `claude` 会话，输入 `/hooks` 确认 PreToolUse 条目已加载。
+3. 让 Claude 编辑项目里以 `.env` 结尾的文件（没有就临时建一个）：编辑被拒绝，stderr 里的"受保护文件：禁止编辑 .env"成为拒绝理由。把 `exit 2` 改成 `exit 0` 再试同一编辑——放行。这是阻断协议最直接的对照证据。
+
+## Hooks
+
+hooks 是在生命周期固定检查点运行的处理单元。一条事件从发生到产生效果经过四步：**事件发生 → matcher 过滤 → 命中的 handler 并行执行（stdin 收到事件 JSON）→ 按退出码与 JSON 输出决定放行、阻断、注入上下文或改写输入**。所有配置位置共用同一结构：`hooks` 对象按事件名分组，每组是若干 matcher 条目，条目内是 handler 数组：
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [{ "type": "command", "command": "..." }]
+      }
+    ]
+  }
+}
+```
+
+同一事件可写多组；命中多组时全部并行执行再合并结果，权限类决定按最严格者生效（deny > defer > ask > allow），一个 hook 的 deny 不会终止同批其他 hook 已产生的副作用。
+
+本课示例 `hooks-lifecycle.json` 是一份覆盖生命周期主要检查点的完整配置：PreToolUse 守卫（exit 2 协议与 `if` 过滤）、PostToolUse 自动格式化、UserPromptSubmit 注入分支上下文、SessionStart 压缩后恢复上下文、Stop 用 prompt handler 验收工作、Notification 桌面通知；可直接作为 settings 的 `hooks` 值或插件 `hooks/hooks.json` 使用。
+
+### 配置位置与作用域
+
+| 位置 | 生效范围 |
+| --- | --- |
+| `~/.claude/settings.json` | 本机全部项目 |
+| `.claude/settings.json` | 项目，随仓库提交 |
+| `.claude/settings.local.json` | 项目，gitignore |
+| 托管策略设置 | 组织统一下发 |
+| 插件 `hooks/hooks.json` | 插件启用期间按事件触发；文件必须用顶层 `"hooks"` 键包裹事件映射，缺包裹则加载失败（打包见 4.2） |
+| skill frontmatter `hooks` | 技能被调用后当次会话生效；支持 `once: true` 只跑一次 |
+| subagent frontmatter `hooks` | 仅该子代理运行期间生效；其中 Stop 自动转为 SubagentStop |
+
+管理开关与排查入口：
+
+- `"disableAllHooks": true` 关闭全部 hooks。注意作用域方向：project 文件可以覆盖 user 设置；托管层的 hooks 除非在托管层同样禁用，否则仍然运行。
+- 会话内 `/hooks` 浏览当前生效配置；skill 的 hooks 只有在该技能被调用后才出现在这里。
+
+### 事件全集
+
+事件按用途分六组。`matcher` 的解释随事件变化：工具事件匹配工具名，`SessionStart`、`PreCompact` 等匹配来源或类型值，`FileChanged` 匹配文件名。**可否阻断**列是退出码协议在事件侧的真值——"否"的事件里 exit 2 与 decision 都不改变流程。
+
+**守卫与决策**：
+
+| 事件 | 触发时机 | 可否阻断 |
+| --- | --- | --- |
+| `PreToolUse` | 工具调用执行前；stdin 含 `tool_name`、`tool_input`、`tool_use_id` | 可：exit 2 或 `permissionDecision` |
+| `PermissionRequest` | 工具需要权限决定时 | 仅 JSON `decision` 对象：exit 2 不生效 |
+| `PermissionDenied` | 自动权限模式拒绝工具调用后 | 否：已拒绝；仅 `retry` 字段配合分类器裁决生效 |
+| `UserPromptSubmit` | 提示提交后、Claude 处理前 | 可：拦下整条提示 |
+| `UserPromptExpansion` | 用户命令展开为提示时 | 可：拦下展开 |
+| `PostToolBatch` | 一批并行工具调用结束后 | 可：停止代理循环 |
+| `PreModelSwitch` | 模型切换请求生效前（`from_model`、`to_model`） | 可 |
+| `TeammateIdle` | agent 团队成员即将空闲 | 可：让其继续工作 |
+
+**后处理与观测**：
+
+| 事件 | 触发时机 | 可否阻断 |
+| --- | --- | --- |
+| `PostToolUse` | 工具成功执行后 | 否：stderr 反馈给 Claude，不能撤销已执行动作 |
+| `PostToolUseFailure` | 工具执行失败后 | 否：stderr 反馈给 Claude |
+| `FileChanged` | 被监视文件变化；matcher 为文件名（如 `.envrc\|.env`） | 否 |
+| `CwdChanged` | 工作目录变化 | 否 |
+| `DirectoryAdded` | `/add-dir` 或 `register_repo_root` 添加目录 | 否 |
+| `ConfigChange` | 配置文件会话中被修改；matcher 为配置来源 | 可（`policy_settings` 除外） |
+| `InstructionsLoaded` | CLAUDE.md / 规则文件加载后 | 否：退出码被忽略 |
+| `MessageDisplay` | 助手文本流式输出时 | 否：仅 `displayContent` 控制展示 |
+
+**通知与结束**：
+
+| 事件 | 触发时机 | 可否阻断 |
+| --- | --- | --- |
+| `Notification` | 发送通知时；matcher 为类型（permission_prompt、idle_prompt 等） | 否：输出被忽略 |
+| `Stop` | Claude 完成本轮响应；stdin 含 `last_assistant_message` | 可：阻止停止、继续对话 |
+| `StopFailure` | 轮次因 API 错误结束（rate_limit、overloaded 等） | 否：仅 `terminalSequence` 生效 |
+| `SessionEnd` | 会话终止（clear、logout 等） | 否：stderr 展示 |
+
+**会话与上下文**：
+
+| 事件 | 触发时机 | 可否阻断 |
+| --- | --- | --- |
+| `SessionStart` | 会话开始或恢复；matcher startup/resume/clear/compact/fork | 否：stdout 与 `additionalContext` 注入上下文 |
+| `Setup` | `--init-only`，或 `-p` 模式的 `--init` / `--maintenance` | 否：输出被忽略 |
+| `PreCompact` | 上下文压缩前；matcher manual/auto | 可 |
+| `PostCompact` | 压缩完成后；matcher manual/auto | 否 |
+| `PostModelSwitch` | 模型切换生效后（`from_model`、`to_model`） | 否：stderr 展示 |
+
+**子代理与任务**：
+
+| 事件 | 触发时机 | 可否阻断 |
+| --- | --- | --- |
+| `SubagentStart` | 子代理启动（`agent_id`、`agent_type`） | 否：stderr 展示 |
+| `SubagentStop` | 子代理结束；stdin 含 `last_assistant_message` | 可 |
+| `TaskCreated` | `TaskCreate` 创建任务后 | 可：回滚创建 |
+| `TaskCompleted` | 任务标记完成后 | 可：阻止完成 |
+
+**工作区与集成**：
+
+| 事件 | 触发时机 | 可否阻断 |
+| --- | --- | --- |
+| `WorktreeCreate` | 创建 worktree，替代默认 git 行为 | 非零退出使创建失败；command hook 输出 worktree 路径 |
+| `WorktreeRemove` | 移除 worktree | 目录仍存在时非零退出阻止移除 |
+| `Elicitation` | MCP 服务器请求用户输入（elicitation） | 可：`action` 使请求被拒 |
+| `ElicitationResult` | 用户应答后、发回服务器前 | 可：`action` 变为 decline |
+
+上表是成文时对照官方 Hooks reference 核对到的全集；事件清单随版本演进，回查以官方参考为准。
+
+### handler 类型
+
+五种 handler 共用字段：`timeout`、`statusMessage`（执行期间的进度文案）、`once`（只跑一次）、`if`（权限规则语法过滤，如 `"Bash(git *)"`，仅工具事件生效且属 best-effort——硬性 allow/deny 交给权限系统，见 4.4）。
+
+| type | 关键字段 | 行为 |
+| --- | --- | --- |
+| `command` | `command`、`args`、`async`、`asyncRewake`、`shell`、`onFailure` | 默认 shell 形式；写 `args` 数组则是 exec 形式（不经 shell、无需引号转义）。`async: true` 不阻塞主流程，`asyncRewake` 完成后可唤醒；`onFailure: "block"` 把失败升级为阻断 |
+| `http` | `url`、`headers`、`allowedEnvVars`、`onFailure` | 向 url POST 同一份事件 JSON；headers 支持 `$VAR` 插值，但仅限 `allowedEnvVars` 声明过的变量；非 2xx 默认按非阻断错误处理 |
+| `mcp_tool` | `server`、`tool`、`input` | 调用一个 MCP 工具；`input` 支持 `${tool_input.file_path}` 式占位替换 |
+| `prompt` | `prompt`、`model` | 单次 LLM 判定，返回 `{ok, reason}`；`$ARGUMENTS` 占位接收事件输入。Stop / SubagentStop 上 `ok: false` 让 Claude 继续干，`impossible: true` 允许就此结束；PreToolUse / PostToolUse 配 `continueOnBlock: true` 把 reason 回灌给 Claude |
+| `agent`（实验性） | `prompt` | 派生一个带工具的子代理来判定（≤50 回合，默认 60s 超时）；`ok: false` 时轮次继续；不支持 `continueOnBlock` / `impossible` |
+
+路径占位符：`${CLAUDE_PROJECT_DIR}`（项目根）、`${CLAUDE_PLUGIN_ROOT}` / `${CLAUDE_PLUGIN_DATA}`（插件场景，见 4.2），既在命令字符串里展开，也导出为进程环境变量。环境侧还有 `$CLAUDE_EFFORT`（镜像 `effort.level`）；不存在 `$CLAUDE_MODEL`；`OTEL_*` 变量默认被剥离，`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` 可进一步清洗子进程环境。
+
+**stdin 输入**：所有事件收到 JSON，通用字段含 `session_id`、`prompt_id`、`transcript_path`、`cwd`、`scratchpad_dir`、`permission_mode`、`effort`（含 `level`）、`hook_event_name`、`agent_id`、`agent_type`；工具事件追加 `tool_name`、`tool_input`、`tool_use_id`。用 `jq` 解析构造，不要手工拼接 JSON 字符串。
+
+**超时默认**：command / http / mcp_tool 600s（`UserPromptSubmit`、`PreModelSwitch`、`PostModelSwitch` 上 30s，`MessageDisplay` 上 10s）；prompt 30s；agent 60s；`SessionEnd` 全组共享 1.5s 预算（单 hook 可声明更长超时，整体上限 60s）。
+
+### matcher
+
+- `"*"`、`""` 或省略 `matcher` = 匹配该事件的全部对象。
+- 值只含字母、数字、`_`、`-`、空格、`,`、`|` 时按精确名处理：`"Edit"` 是单名，`"Edit|Write"` 与 `"Edit, Write"` 都是列表。
+- 出现任何其他字符（`^`、`.`、`(` 等）即按非锚定 JavaScript 正则解释——要全名匹配需自行加锚 `"^Edit$"`。
+- MCP 工具用全名 `mcp__<server>__<tool>`；插件自带服务器带插件前缀 `mcp__plugin_<plugin>_<server>__<tool>`，只写服务器名的 matcher 永远不会命中（见 4.2）。
+- 需要工具名 + 参数级过滤时用 handler 的 `if` 字段（见上节），它在 matcher 之外再收一层。
+
+### 退出码与 JSON 输出
+
+退出码是 handler 的第一裁决层：
+
+- **exit 0** 成功。stdout 恰好是一个 JSON 对象时按结构化输出解释；否则当纯文本处理——`UserPromptSubmit`、`SessionStart`、`PostModelSwitch` 等事件的纯文本 stdout 会直接注入上下文。
+- **exit 2** 阻断，stderr 成为给 Claude（或用户）的理由。少数事件不受理 exit 2：`PermissionRequest` 只认 JSON `decision` 对象，`StopFailure`、`PermissionDenied`、`Notification` 等输出被忽略。
+- **其他退出码或坏 JSON** 非阻断错误，界面显示 `Failed with non-blocking status code`；handler 写 `onFailure: "block"` 可升级为阻断。
+
+exit 0 时的结构化 JSON：
+
+| 字段 | 用法 |
+| --- | --- |
+| `continue`（默认 `true`） | 置 `false` 时以 `stopReason` 结束当前轮次 |
+| `decision: "block"` + `reason` | 顶层阻断；唯一合法值是 `"block"` |
+| `systemMessage` | 给用户的警示，不进模型上下文 |
+| `hookSpecificOutput` | 事件专属输出，必须带 `hookEventName`，见下表 |
+
+`hookSpecificOutput` 的常用成员：
+
+| 事件 | 成员 |
+| --- | --- |
+| `PreToolUse` | `permissionDecision`（`allow` / `deny` / `ask` / `defer`）+ `permissionDecisionReason` |
+| `PermissionRequest` | `decision.behavior`（`allow` / `deny`）+ `updatedInput`（可改写工具入参再放行） |
+| `PostToolUse` | `updatedToolOutput` 改写工具结果 |
+| 上下文注入类 | `additionalContext`（必须放在 `hookSpecificOutput` 内，放顶层被静默忽略） |
+| `PermissionDenied` | `retry: true` 请求重试 |
+| `MessageDisplay` | `displayContent` |
+| `SessionStart` | `initialUserMessage`、`watchPaths`、`sessionTitle`、`reloadSkills` |
+| `Elicitation` | `action`、`content` |
+
+边界与坑：
+
+- `additionalContext`、`systemMessage`、`initialUserMessage` 与纯文本 stdout 都有 10000 字符上限。
+- 权限类决定合并时取最严格：deny > defer > ask > allow。
+- **Stop 类 hook 防死循环**：连续 8 次阻断后 Claude Code 会强制终止循环。hook 内先检查 stdin 的 `stop_hook_active` 字段（已在恢复轮中则直接 exit 0），或用 `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` 调整上限。
+- **安全边界**：hook 的 deny 在 `bypassPermissions` 与 `--dangerously-skip-permissions` 下仍然生效；hook 的 allow 不能越过 deny 规则、网络路径读取、`requiresUserInteraction` MCP 工具与组织限制。
+
+## 子代理
+
+子代理是独立上下文窗口里运行的专用助手：有自己的系统提示（Markdown 正文）、工具白名单与权限，把多步检索、评审一类任务分流出去，主对话只收结论——省上下文、可强约束、能控成本。定义就是一个 Markdown 文件：frontmatter 声明身份与资源边界，正文是系统提示；只有 `name` 与 `description` 必填，字段回查表见开场。
+
+本课示例 `code-reviewer.md` 是一个只读评审子代理：description 写明"改完代码后主动使用"驱动自动委派，`tools` 白名单限定 Read / Grep / Glob，`model: inherit` 跟随主对话模型，`memory: project` 让评审约定跨会话留存。
+
+### 定义文件与优先级
+
+位置与优先级（高 → 低，同名高者胜）：
+
+| 优先级 | 位置 | 说明 |
+| --- | --- | --- |
+| 1 | 托管策略设置 | 组织统一下发 |
+| 2 | `--agents` CLI 标志 | JSON 或 JSON 文件路径，仅当前会话 |
+| 3 | `.claude/agents/` | 项目级；沿目录向上递归扫描至仓库根，重复名取离 cwd 最近者 |
+| 4 | `~/.claude/agents/` | 用户级，全部项目 |
+| 5 | 插件 `agents/` 目录 | 名称带插件命名空间（如 `my-plugin:review:security`）；打包见 4.2 |
+
+加载规则——违反任何一条，文件被**静默跳过**：
+
+- `name` 必填：≤256 字符、不含 `:`、不以 `-` 开头；
+- `---` 必须是文件第一行，YAML 必须可解析；
+- 有 `name` 必须有 `description`。
+
+排查与生效：`claude plugin validate` 可检查目录；文件改动秒级热加载，但会话启动后才新建的 `agents/` 目录、`--add-dir` 新增的目录需要重启会话。同一目录树下同名文件只加载一个（按文件系统读取顺序），`/doctor` 会标记——保持名字唯一。
+
+`model` 解析顺序（高 → 低）：调用时的 `model` 参数 → frontmatter `model`（`inherit` = 主对话模型）→ 环境变量 `CLAUDE_CODE_SUBAGENT_MODEL` → 主对话模型；`CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` 强制全部子代理用同一模型。extended thinking 跟随主对话，没有逐子代理设置。
+
+开场字段表之外的关键细节：
+
+- `disallowedTools` 先于 `tools` 解析；在其中写带参数的模式（如 `Bash(git push *)`）会把整个 Bash 工具移除。
+- `permissionMode`、`hooks`、`mcpServers` 对插件子代理忽略——插件层有自己的配置（见 4.2）。
+- CLI 标志定义的子代理用 `prompt` 字段代替 Markdown 正文，且忽略 `color` / `experimental`。
+
+### 调用方式
+
+| 方式 | 触发 | 说明 |
+| --- | --- | --- |
+| 自动委派 | Claude 依据任务与 `description` 判断 | description 写"何时使用"；措辞如 "use proactively" 鼓励主动委派 |
+| 显式点名 | 自然语言提到名字 | 有保证的语义，但仍由模型执行 |
+| @ 提及 | `@agent-<name>`（输入补全可选） | 保证一定运行 |
+| 整会话代理 | `claude --agent <name>` | 以该子代理替换默认系统提示运行整个会话 |
+| 项目默认 | `.claude/settings.json` 的 `agent` 键 | CLI 标志优先 |
+
+内置子代理：`Explore`（只读快速检索，彻底度 quick / medium / very thorough，跳过 CLAUDE.md 与 git status）、`Plan`（plan 模式下的只读研究）、`general-purpose`（全工具，多步探索加修改），另有 `claude`（兜底）、`statusline-setup`、`claude-code-guide`。
+
+禁用内置：`permissions.deny` 写 `Agent(Explore)` 类规则、直接拒绝 `Agent` 工具，或设 `CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS=1`。
+
+### 并发与嵌套
+
+- **并发**：默认 20 个子代理同时运行（`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` 可调），超限报 `Concurrent subagent limit reached` 且不重试。
+- **嵌套**：子代理再派子代理最多 3 层（`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`，设 `1` 禁止嵌套）；到限后 Agent 工具被收回。
+- **上下文隔离**：每次调用都是全新上下文——系统提示 + 任务消息 + CLAUDE.md 层级 + git 状态快照 + 预载技能，从不继承主对话历史。
+- **后台运行**：子代理默认在后台运行；frontmatter `background: true` 让它在 Claude 等待时也留在后台，后台子代理拿到的内置工具集更小。
+- **转录**：`~/.claude/projects/{project}/{sessionId}/subagents/agent-{agentId}.jsonl`，按 `cleanupPeriodDays`（默认 30 天）清理。
+- `SubagentStart` / `SubagentStop` hooks 与子代理生命周期联动；frontmatter `hooks` 仅在该子代理运行期间挂载。
+
+## 最佳实践
+
+- **matcher 收窄到具体工具与对象。** `PreToolUse` 守卫写 `Edit|Write` 加文件判断，而不是空 matcher 全拦；`PermissionRequest` 上空 matcher 等于自动批准一切。
+- **按"能不能撤"选检查点。** 要阻止发生用 `PreToolUse`；`PostToolUse` 只能善后（格式化、记录），撤销不了已执行的动作。
+- **Stop 类 hook 先查 `stop_hook_active`。** 不检查就会在"继续干—再阻断"循环里撞上 8 次上限。
+- **description 决定自动委派的可预测性。** 写清"做什么 + 什么时候用"，而不是堆职责；只读代理用 `tools` / `disallowedTools` 强约束，不靠提示词自觉。
+- **JSON 一律用 `jq` 构造。** 字符串拼接会在转义上碎掉；`permissionDecision` 必须放进 `hookSpecificOutput`。
+- **hook 不触发先查三件事。** 脚本可执行位（`chmod +x`）、`${CLAUDE_PROJECT_DIR}` 路径是否指对、`/hooks` 里的生效配置。
+
+## 常见问题
+
+- 输出了 `permissionDecision` 但完全不生效
+  该字段必须放在 `hookSpecificOutput` 内且带 `hookEventName`，放在顶层会被静默忽略。用 `claude --debug` 启动能看到 unrecognized keys 警告。
+- exit 2 没有阻断
+  对照事件全集的"可否阻断"列：`PermissionRequest` 只认 JSON `decision` 对象（exit 2 被忽略），`StopFailure`、`Notification`、`SessionStart` 等输出被忽略。阻断意图要落在受理的事件上。
+- hook 的 JSON 输出被当成纯文本
+  shell profile（如 `.bashrc` 里的 `echo`）抢在 JSON 之前输出会让解析失败——把 profile 输出包进交互检查（`[[ $- == *i* ]]`）；同时确保 stdout 恰好是一个 JSON 对象，多余的日志都会破坏解析。
+- 写好的 hook 完全没触发
+  依次检查：脚本有无可执行位（`chmod +x`）、matcher 是否符合该事件的匹配语义（MCP 工具要写全名）、`/hooks` 里能否看到条目、是否被某层 `disableAllHooks: true` 关闭。
+- 同名子代理只有一个生效
+  优先级链（托管 > CLI > 项目 > 用户 > 插件）高者胜；同一目录树下同名按文件系统读取顺序加载其一，`/doctor` 会标记，重名文件改名即可。
+
+## 总结回顾
+
+摘要：
+
+Hooks 与子代理是 Claude Code 的两个过程扩展机制。Hooks 在生命周期固定检查点运行：事件（按用途分守卫决策、后处理观测、通知结束、会话上下文、子代理任务、工作区集成六组）→ matcher 过滤（精确名 / 列表 / 非锚定正则）→ 五种 handler（command、http、mcp_tool、prompt、agent）并行执行，stdin 收事件 JSON；exit 0 放行并可输出结构化 JSON——`permissionDecision`、`additionalContext`、`updatedInput` 等必须放进 `hookSpecificOutput`，exit 2 阻断并把 stderr 作为理由（`PermissionRequest` 等少数事件除外），其他退出码是非阻断错误。配置可放在四层 settings、插件 `hooks/hooks.json`（必须包顶层 `"hooks"` 键）与 skill / subagent frontmatter。子代理用 Markdown + frontmatter 定义（`name`、`description` 必填，违规静默跳过），五级作用域同名高者胜；description 驱动自动委派，`@agent-<name>` 保证显式调用；内置 Explore / Plan / general-purpose 可被 deny 规则关闭；并发默认 20、嵌套最多 3 层、每次调用都是全新上下文。
+
+一句话：
+
+> hooks 用退出码与 JSON 输出在固定检查点实现模型判断之外的确定性控制；子代理用一份 Markdown frontmatter 把任务分流进受约束的独立上下文。
+
+知识要点：
+
+- 事件 → matcher → handler → 退出码 / JSON 这条管线每一步做什么？
+- 哪些事件能阻断？exit 2 在哪些事件上不生效？
+- `permissionDecision` 为什么必须放进 `hookSpecificOutput`？放错会怎样？
+- 五种 handler 类型各适合什么场景？各自的超时默认是多少？
+- matcher 的三种解释规则是什么？MCP 工具的 matcher 怎么写？
+- 子代理定义文件放哪？同名冲突按什么顺序裁决？哪些加载错误是静默的？
+- 自动委派靠什么驱动？哪种调用方式保证一定运行？
+- 并发与嵌套的默认上限是多少？用什么环境变量调整？
+- Stop 类 hook 为什么会死循环？怎么防？
+
+## 参考资料
+
+- [Claude Code Hooks 参考（Hooks reference）](https://code.claude.com/docs/en/hooks.md)
+- [Claude Code Hooks 指南（hooks guide）](https://code.claude.com/docs/en/hooks-guide.md)
+- [Claude Code 子代理（Subagents）](https://code.claude.com/docs/en/sub-agents.md)
+- [Claude Code 插件参考（Plugins reference）](https://code.claude.com/docs/en/plugins-reference.md)

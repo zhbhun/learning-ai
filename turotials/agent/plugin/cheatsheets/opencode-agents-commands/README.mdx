@@ -1,0 +1,336 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="opencode-agents-commands" title="OpenCode 客户端/Agents 与 Commands" name="Docs" />
+
+# Agents 与 Commands
+
+OpenCode 用两类 Markdown 文件扩展会话能力：**agent** 是一个具名助手档案，把 system prompt、模型偏好、permissions 与显示细节打包成可复用的身份；**command** 把一段提示词模板注册成 `/斜杠命令`，提交前展开参数与 shell 输出。两者结构相同——约定目录下的 `.md` 文件，frontmatter 提供元数据，正文承载 prompt——但运行方式不同：agent 是会话可以选用的执行身份，command 只是把提示词交给某个 agent 执行。本课并排讲清这两个机制：agent 侧重点是 mode 与 permissions 如何决定「谁能运行、能做什么」，command 侧重点是占位符与执行语义。本课按现行 V2 文档写作（V2 是当前版本，V1 字段的废弃与判别规则单独立节）。
+
+边界：`opencode.json` 的结构、配置优先级与 MCP 服务器配置属 [5.1 OpenCode 配置与 MCP](?path=/docs/opencode-config-mcp--docs)，本课只用到其中的 `agents`、`commands` 配置键与 `permissions` 求值顺序；用 JS 插件注册命令与 agent 属 [5.3 JavaScript 插件](?path=/docs/opencode-plugins--docs)；SKILL.md 编写规范见 [2.1 编写 Skills](?path=/docs/writing-skills--docs)；`policies` 组织级管控见 5.1，本课只讲它与 permissions 的衔接点。
+
+```mermaid
+flowchart LR
+  A["agents 目录下的 .md<br/>frontmatter + 正文(system prompt)"] -->|"嵌套路径即 agent ID"| C["agent team/reviewer"]
+  B["commands 目录下的 .md<br/>frontmatter + 正文(模板)"] -->|"嵌套目录成 /"| D["命令 /team/review"]
+  C --> E["主 agent 选型<br/>或经 subagent 工具启动子代理"]
+  D --> F["展开占位符与 shell 块<br/>作为 user prompt 提交"]
+```
+
+Agent frontmatter 字段（官方规则：frontmatter 接受与 `agents` 配置条目相同的字段；Markdown 正文即 system prompt）：
+
+| 字段 | 取值 / 默认 | 说明 |
+| --- | --- | --- |
+| `description` | 字符串 | 用途说明；subagent 必写——OpenCode 把它展示给选择启动哪个 agent 的模型 |
+| `mode` | `primary` / `subagent` / `all` | 新自定义 agent 省略时默认 `primary` |
+| `model` | `provider/model` 或 `provider/model#variant` | 子代理未配置时继承父会话模型；JSON 另接受 `{providerID, model, variant}` 展开对象 |
+| `permissions` | 有序规则数组 `{action, resource, effect}` | 最后匹配生效；追加在全局规则之后（见 permissions 有序规则） |
+| `system` | 字符串 | 覆盖 provider 基础 system prompt；Markdown agent 用正文代替此字段 |
+| `steps` | 正整数 | 最大模型步数；最后一步移除工具、要求文字总结；新用户输入重置 |
+| `hidden` | `true` | 从列表、交互发现与 subagent catalog 移除；只管可见性不管安全 |
+| `color` | 六位 hex（如 `#ff6b6b`） | UI 颜色 |
+| `disabled` | `true` | 在该配置加载点移除内置或自定义 agent |
+| `request` | `{headers, body}` | 每 agent 的请求头与 JSON body 叠加 |
+
+Command frontmatter 字段（Markdown 正文即 `template`，frontmatter 不写它）：
+
+| 字段 | 必填 / 默认 | 说明 |
+| --- | --- | --- |
+| `template` | 仅 JSON 定义必填 | 提示词模板；「不要把 `template` 写进 Markdown frontmatter——正文就是它」 |
+| `description` | — | 命令列表与发现中显示的文本 |
+| `agent` | — | 命令运行时选用的 agent；提交前切换当前会话的 agent |
+| `model` | — | `provider/model` 或 `provider/model#variant`；模型优先级最高的一层 |
+| `subagent` | 省略 | `true` 后台子会话；`false` 强制当前会话；省略=所选 agent 为 `mode: subagent` 时才用子会话 |
+| `subtask` | 废弃别名 | `subagent` 的旧名；两者同现时 `subagent` 胜 |
+
+## 快速上手
+
+把本课目录的两个范例文件放进项目：
+
+1. `reviewer-subagent.md` 复制到 `.opencode/agents/reviewer-subagent.md`，`review-diff.md` 复制到 `.opencode/commands/review-diff.md`。
+2. 启动 `opencode`，在会话里输入 `/review-diff 并发安全`——命令切到 plan agent，把模板展开为带 `git diff` 输出的 user prompt 提交。
+3. 对主 agent 说「Use the reviewer-subagent subagent to review my current changes」——子代理以自己的模型与 permissions 在子会话里运行，只读不改。
+
+可观察结果：`/review-diff` 出现在命令列表且 description 生效；reviewer-subagent 出现在子代理目录，可被主 agent 经 subagent 工具启动；审查输出按风险排序，全程没有文件被修改。
+
+## Agent
+
+一个 agent 是「具名助手档案」：正文（或 `system` 字段）决定它以什么立场工作，`model` 决定用什么模型，`permissions` 决定它能做什么，`description`、`mode`、`hidden`、`color` 决定它如何被发现与展示。定义方式有两种：Markdown 文件（frontmatter + 正文）与配置文件的 `agents` 键（`system` 字段代替正文），字段完全同形。最常用的是 Markdown——本课目录的 `reviewer-subagent.md` 就是一个完整的只读审查子代理：
+
+```markdown
+---
+description: 只读审查当前改动，按严重程度输出发现
+mode: subagent
+model: anthropic/claude-sonnet-5-5#high
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "git diff *"
+    effect: allow
+  - action: shell
+    resource: "git status *"
+    effect: allow
+steps: 12
+---
+
+审查当前工作区的未提交改动：
+
+1. 先用 git status 与 git diff 了解改动范围。
+2. 按严重程度列出发现，每条附文件与行号。
+3. 只报告，不修改任何文件。
+
+步数用尽前未完成时，用文字总结已有发现。
+```
+
+逐行看：`mode: subagent` 让它只能被启动、不占主 agent 位；`model` 的 `#high` 指定推理变体；permissions 前两条把 edit 与 shell 全关，后两条放行 `git diff` / `git status`——最后匹配生效，所以例外必须写在宽规则之后；`steps: 12` 限制子代理最多 12 步，防止审查失控；正文是它的 system prompt。
+
+### 定义位置与 agent ID
+
+```text
+~/.config/opencode/agents/<name>.md   # 全局，所有项目可用
+.opencode/agents/<name>.md            # 项目内
+```
+
+- OpenCode 从当前目录向上到项目根逐层发现 `.opencode` 目录（与配置文件同规则）。
+- **嵌套路径成为 agent ID 的一部分**：`.opencode/agents/team/reviewer.md` → `team/reviewer`。
+- 配置文件等价写法，`agents` 键下每条同形（正文换成 `system` 字段）：
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "reviewer": {
+      "description": "Reviews current changes",
+      "mode": "subagent",
+      "system": "Report findings in severity order.",
+      "permissions": [{ "action": "edit", "resource": "*", "effect": "deny" }]
+    }
+  }
+}
+```
+
+- 合并规则：定义按配置顺序合并，**标量后值覆盖前值，`request` 按键合并，`permissions` 追加**；全局 `permissions` 先于 agent 规则生效，因此 agent 规则是对全局的细化而非替换。
+
+### mode 与子代理调用
+
+`mode` 决定 agent 在哪运行：
+
+| mode | 行为 |
+| --- | --- |
+| `primary` | 作为会话的主 agent 运行；新自定义 agent 省略 `mode` 时默认它 |
+| `subagent` | 只经 subagent 工具在子会话运行 |
+| `all` | 两者皆可 |
+
+- 子代理以**全新上下文**在前台或后台子会话运行；父 agent 的 `subagent` 权限决定它能启动哪些子代理，子代理用自己的 permissions（不是父权限的子集）。
+- `description` 是模型选择子代理的依据，subagent 必写清楚用途。
+- 限制父 agent 能启动谁：`subagent` 动作宽规则在前、例外在后——
+
+```jsonc
+{
+  "agents": {
+    "orchestrator": {
+      "permissions": [
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "subagent", "resource": "reviewer", "effect": "allow" }
+      ]
+    }
+  }
+}
+```
+
+### permissions 有序规则
+
+`permissions` 是有序规则数组，每条 `{action, resource, effect}`：`action` 是工具或权限动作（支持通配），`resource` 是路径、命令、agent ID 等被使用值（支持通配），`effect` 取 `allow`（不提示继续）/ `ask`（等客户端决定）/ `deny`（阻止）。**最后匹配生效**，所以宽规则在前、例外在后；**没有规则匹配时按 `ask`**。
+
+通配与匹配：
+
+- `*` 匹配零或多个字符（含 `/`），`?` 恰好一个，其余按字面；整体值匹配。
+- shell 资源以 ` *` 结尾的模式同时匹配不带参数的形式：`git diff *` 也命中裸 `git diff`。
+- `external_directory`、`read`、`edit` 的资源在配置加载时展开 `~` 与 `$HOME`；shell 资源保持原始命令文本不展开。
+
+V2 权限动作与资源（动作名是字符串，插件可扩展更多）：
+
+| action | resource |
+| --- | --- |
+| `read` | 位置相对内部路径，或规范化的外部绝对路径 |
+| `edit` | edit、write、patch 的目标路径 |
+| `glob` | 请求的 glob 模式 |
+| `grep` | 请求的正则表达式（不是搜索路径） |
+| `shell` | 扫描器产出的命令串；复合命令可能产出多条 |
+| `subagent` | 目标 agent ID |
+| `skill` | skill ID |
+| `question` | `*` |
+| `webfetch` | 请求的 URL |
+| `websearch` | 搜索查询 |
+| `external_directory` | 规范化的外部目录边界，通常以 `/*` 结尾 |
+| `<server>_<tool>` | MCP 工具调用，资源为 `*`；名称中不支持的字符变 `_` |
+| `opencode_list_mcp_resources` | MCP 服务器名 |
+| `opencode_read_mcp_resource` | `<server>:<uri>` |
+| `execute` | `*`；deny 会移除 Code Mode 与仅经它可达的工具 |
+| `experimental_image_generate` | 选中的图像模型 `providerID/modelID`（含 `#variant`） |
+
+求值与叠加：
+
+- **每个 agent（含自定义）都自带基础策略**：先 `{action: "*", resource: "*", effect: "allow"}`，再 `read *.env` 与 `read *.env.*` 为 `ask`、`read *.env.example` 为 `allow`——这就是「`.env` 读取要审批」的来源。
+- 顺序：基础策略最先，低优先级配置先加载，全局规则随后追加，agent 规则最后追加；后写的规则覆盖先写的。
+- 一次操作可能检查多个资源（如补丁触及多个文件）：任一 `deny` 即整单 `deny`；否则任一 `ask` 即 `ask`；否则放行。
+- 规则落到 `ask` 时客户端可答 `once`（只批本次）/ `always`（批准并保存工具提议的模式，如 `shell: git status * → allow`）/ `reject`（拒绝并连带拒绝本会话其余待批请求）。**已保存批准是持久的项目级 allow 规则，但永不覆盖配置的 `deny`**。
+- `policies` 在 permissions 与已保存批准之后硬否决——把 allow/ask 变 deny、从不放行（配置见 5.1）。
+
+### 内置 agent 与覆盖
+
+可见的内置 agent 共四个：
+
+| Agent（ID） | mode | 用途 |
+| --- | --- | --- |
+| Build（`build`） | `primary` | 默认编码 agent；工具与工作区外访问默认放行，敏感环境文件读取需审批 |
+| Plan（`plan`） | `primary` | 探索与规划，不改常规项目文件；被要求时可写 OpenCode 计划文件，shell 仍受权限管控 |
+| General（`general`） | `subagent` | 承担研究与多步工作，工具面宽，但不能再启动子代理 |
+| Explore（`explore`） | `subagent` | 只搜不写：检索与阅读代码或网页 |
+
+另有三个隐藏维护 agent `compaction`、`title`、`summary`（自动运行，不可直接选用）；官方明确 V2 没有内置 scout agent。内置 agent 在基础策略之上各自追加策略：`build` 放行 question；`plan` 放行 question、edit 仅对 `~/.opencode/plan` 下的文件放行（其余 deny）；`general` deny question 与启动子代理；`explore` 除 shell、read、glob、grep、webfetch、websearch、external_directory 外全 deny（`.env` 读取为 ask）；`title`、`summary` 全 deny；`compaction` 保持基础策略。
+
+覆盖与禁用：
+
+- **同名覆盖**：用相同 ID 定义即覆盖内置——定义按配置顺序合并（标量覆盖、permissions 追加），例如给 `build` 收紧推送：
+
+```jsonc
+{
+  "agents": {
+    "build": {
+      "permissions": [{ "action": "shell", "resource": "git push *", "effect": "ask" }]
+    }
+  }
+}
+```
+
+- **禁用**：`"plan": { "disabled": true }` 在该配置加载点移除内置或自定义 agent。
+- **默认主 agent**：`default_agent` 选会话未指定 agent 时使用的主 agent；被选者必须存在、可见且支持 primary 用途，否则回退到 `build`，再回退到第一个可见的 primary-capable agent。改变该设置不影响已有会话存储的 agent。
+
+### V1 旧字段与迁移
+
+V2 弃用了 V1 agent 文件的一整代字段，官方原文：「新 V2 agent 配置不要使用 `temperature`、`top_p`、`prompt`、`permission`、`tools`、`disable`、`maxSteps` 等旧顶层字段」。V1 味道仍会被兼容读取，判别规则按**整文件**进行：
+
+- frontmatter 出现 `permissions`、`request`、`system`、`disabled` 任意一个 → 按 V2 读，文件里的 V1 字段（如 `name`、`tools`、`permission`、`temperature`）被忽略并在日志警告；
+- 否则按 V1 读；
+- 所以**一次转换整个文件的 frontmatter，不要两代混写**。
+
+迁移映射：`prompt` → `system`（仅 JSON 配置需要改；Markdown 正文本来就是 system instructions）；`disable` → `disabled`；`permission` → `permissions`；`model` + `variant` 合并为 `provider/model#variant`；采样与 provider 选项改到模型 variant 上。权限动作也改名：`bash` → `shell`、`task` → `subagent`、`write` / `patch` → `edit`。目录兼容：V1 的 `agent/`、`agents/`、`mode/`、`modes/` 四个目录 V2 都仍发现，`mode/` 下的是 primary agent（搬进 `agents/` 时补 `mode: primary`）。注意文档站分布：现行文档在 `opencode.ai/docs`，`docs.opencode.ai/docs/` 目前承载 V1 旧文档（页面带 v2 横幅），查资料认准前者。
+
+## Command
+
+一个 command 是「带元数据的提示词模板」：正文就是模板，frontmatter 决定用哪个 agent、哪个模型、是否后台运行。运行 `/命令名` 时，OpenCode 先展开占位符与 shell 块，再把结果作为一条 user prompt 提交。本课目录的 `review-diff.md` 是一个完整范例：
+
+```markdown
+---
+description: 审查当前未提交改动，按风险排序输出发现
+agent: plan
+---
+
+审查下面的改动，按风险从高到低输出发现，每条附文件与行号，最后给修改建议：
+
+!`git diff --stat && git diff`
+
+本次审查重点：$ARGUMENTS
+```
+
+运行 `/review-diff 并发安全`：命令先把当前会话切到 plan agent，再运行 `git diff --stat && git diff`（用配置的 shell、在当前项目位置），把输出插入模板，`$ARGUMENTS` 换成 `并发安全`，最后作为一条 user prompt 提交。审查是只读工作，交给 plan 正合适。
+
+### 定义位置与命令名
+
+```text
+~/.config/opencode/commands/review.md   # 全局
+.opencode/commands/review.md            # 项目内
+```
+
+- **只发现 `.md` 文件**；文件名即命令名。
+- 嵌套目录成为命令名的一部分：`.opencode/commands/team/review.md` → `/team/review`。
+- 旧单数目录 `command/` 仍被发现，新文件用 `commands/`。
+- 加载：Markdown 与 JSON 命令共用一个注册表，同名**后源覆盖先源**——项目源优先于全局源，更近的项目源优先于更远的祖先目录；自定义命令可覆盖内置命令（`/init`、`/undo`、`/redo`、`/help` 等）；保存命令文件与配置变更会自动重载，改完即生效。
+
+### 执行与 agent 选择
+
+- 命令在**提交前**展开参数与 shell 块，作为一条持久的 user prompt 提交；默认在当前会话运行。
+- `agent` 字段在提交前把当前会话切到该 agent——frontmatter 写 `agent: plan` 后，`/plan migration` 会先切到 plan 再提交提示词。
+- 模型选择按序取第一命中：**命令的 `model` > 所选 agent 配置的 model > 当前会话模型**。
+
+### subagent 与后台子会话
+
+`subagent: true` 让命令在后台子会话运行：父会话保持可用（agent 与模型不变），子会话结束后把结果或失败回传父会话。三态行为：
+
+| 取值 | 行为 |
+| --- | --- |
+| `true` | 总是用子会话，即使所选 agent 是 `mode: primary` |
+| `false` | 总是当前会话，即使所选 agent 是 `mode: subagent` |
+| 省略 | 仅当所选 agent 是 `mode: subagent` 时用子会话 |
+
+子会话的模型同样按序取：命令 `model` > 所选 agent 模型 > 父会话模型。`subtask` 是废弃别名，仍被接受；两个字段同现时 `subagent` 胜。
+
+### 占位符与参数
+
+- `$ARGUMENTS`：完整参数串原样替换——`/review-diff 并发安全 超时` 会把整段 `并发安全 超时` 放进占位符。
+- `$1`、`$2`、`$3`…：按位置取参数。单双引号分组且引号被移除（`/check src/auth.ts "错误处理"` 的 `$2` 是 `错误处理`）；**最高编号的占位符吃掉自己的参数与其后所有内容**（`/compare api stable branch` 的 `$2` 是 `stable branch`）；缺失位置替换为空串。
+- 回退：模板没有任何 `$ARGUMENTS` 或位置占位符时，非空参数以空行追加在模板后——`/explain src/cache.ts` 的提交内容是模板原文、空行、`src/cache.ts`。
+
+### Shell 注入与附件
+
+- `!` 后跟反引号包裹的命令（`` !`npm test` ``）在提示词提交**之前**运行：用配置的 shell、在当前项目位置执行，合并输出插入模板；参数占位符先展开，所以 `` !`git log --oneline -$1` `` 在 `/history 5` 下收到 `git log --oneline -5`。
+- 官方在文档里以 Warning 标出：shell 块在 OpenCode 求值命令时运行、**在 agent 的工具权限流之外**，只使用你信任来源的命令——不要把不可信参数放进 shell 块。
+- `@路径` 在存储的模板中**不展开**，保持普通提示词文本；要带文件，在调用命令时通过输入框（composer）添加附件，提交展开后的提示词时附件会被保留。
+
+## 最佳实践
+
+- **放置与命名空间一起想。** 个人跨项目用全局目录，团队共享进项目 `.opencode/`；成组的 agent 与命令用嵌套目录命名空间（`team/reviewer`、`/team/review`），既避免撞名又让目录即文档。
+- **子代理按「最小权限身份」设计。** `description` 写清什么时候用它（模型据此选择）；permissions 先 deny 再放行例外；长任务配 `steps` 上限；只读角色连 `edit` 带外目录访问一起收口。
+- **权限规则宽在前、例外在后。** 全局 `permissions` 放共性基线，agent 内放细化；记住叠加顺序（基础策略 → 全局 → agent）与「任一 deny 即 deny」，收口动作写在后一层才有效。
+- **命令模板先想清参数形态。** 要分组传参就用位置占位符并接受「最高编号吞掉其余」的规则；没有占位符就有空行回退——按意图选其一，不要依赖回退凑巧。`subagent: true` 适合耗时的审计类命令，父会话不阻塞。
+- **shell 块只放静态可信命令。** 它在权限流之外运行；参数要进 shell 块时确认来源可信，宁可让 agent 自己去调受权限管控的 shell 工具。
+- **V1 文件一次转完。** 判别按整文件进行，两代字段混写会让旧字段静默失效；对照迁移映射（`prompt`→`system`、`disable`→`disabled`、`permission`→`permissions`、`model#variant`、动作改名）逐文件转换。
+
+## 常见问题
+
+- agent 文件里改了字段却没生效，日志出现「ignored with a warning」
+  文件被按另一代格式读了。frontmatter 只要出现 `permissions`、`request`、`system`、`disabled` 之一就按 V2 读，其中的 V1 字段（`tools`、`permission`、`temperature` 等）被忽略；只含 V1 字段则按 V1 读。检查文件是否混用两代字段，一次性转成同代写法。
+- `/命令 参数` 带空格的参数被拆开了
+  用引号分组：`/check src/auth.ts "错误处理"` 的 `$2` 才是完整短语。若仍是两段，检查是否踩到「最高编号占位符吃掉其后所有内容」——`$2` 会连 `$3` 该收的参数一起吞掉。
+- 命令没写占位符，传的参数去哪了
+  非空参数以空行追加在模板之后提交，没有丢弃；要精确控制位置就在模板里写 `$ARGUMENTS` 或位置占位符。
+- 模板里写了 `@src/app.ts` 但文件内容没有进入提示词
+  V2 存储模板不展开 `@路径`，它保持普通文本。调用命令时通过输入框添加该文件为附件，提交时附件会随展开后的提示词一起保留。
+- 命令里的 shell 块运行了却没有触发权限审批
+  这是设计行为：shell 块在命令求值时运行、在 agent 工具权限流之外。它不受 `shell` 权限规则约束，所以只放可信来源的静态命令；需要对命令做权限管控时，让 agent 运行而不是写进模板。
+- 想彻底关掉某个内置 agent
+  在配置里写 `"plan": { "disabled": true }`。同名覆盖是合并不是替换（标量覆盖、permissions 追加），只想去掉某个行为就写同 ID 覆盖该行为；`hidden: true` 只是隐藏不删能力，安全限制要用 permissions。
+
+## 总结回顾
+
+摘要：
+
+OpenCode 用两类结构相同的 Markdown 文件扩展会话：agent 与 command 都在全局（`~/.config/opencode/…`）与项目（`.opencode/…`）目录下发现，嵌套路径分别成为 agent ID（`team/reviewer`）与命令名（`/team/review`）。agent 是具名助手档案：frontmatter 与 `agents` 配置条目同字段（`description`、`mode`、`model`、`permissions`、`steps`、`hidden`、`color`、`disabled`、`request`，配置侧另有 `system`），正文即 system prompt；`mode` 三态决定主 agent、子代理或两者皆可（新自定义 agent 默认 `primary`），子代理以全新上下文运行、由父 agent 的 `subagent` 权限决定能否被启动、`description` 供模型选择。permissions 是 `{action, resource, effect}` 有序规则：最后匹配生效、无匹配按 `ask`、宽规则在前例外在后；每个 agent 自带基础策略（全放行 + `.env` 读取审批），全局规则与 agent 规则依次追加，`ask` 可答 once/always/reject，已保存批准永不覆盖配置的 `deny`，`policies` 在最后硬否决。内置 agent 为 `build`、`plan`、`general`、`explore` 加三个隐藏维护 agent，同名合并覆盖、`disabled: true` 禁用、`default_agent` 按存在且可见且支持 primary 选取。command 是带元数据的提示词模板：frontmatter 有 `description`、`agent`、`model`、`subagent`（`subtask` 为废弃别名），正文即 `template`；运行时先切 agent（模型序：命令 > agent > 会话）、展开 `$ARGUMENTS` 与位置占位符（引号分组、最高编号吞掉其余、缺失为空、无占位符时空行回退）、在权限流之外运行 shell 块注入输出，`subagent: true` 走后台子会话并把结果回传。命令注册表同名后源覆盖先源、可覆盖内置命令、保存自动重载。V1 旧字段（`temperature`、`prompt`、`permission`、`disable`、`tools`、`maxSteps` 等）按整文件判别读取，混写会让旧字段带警告失效，迁移按映射一次转完。
+
+一句话：
+
+> agent 是带 permissions 的执行身份、command 是带元数据的提示词模板——都靠 Markdown frontmatter 定义，而「最后匹配生效」的有序 permissions 决定 agent 真正能做什么。
+
+知识要点：
+
+- 两类文件的定义位置？嵌套路径分别如何变成 agent ID 与 `/命令名`？
+- `mode` 有哪三个取值？新自定义 agent 省略时默认哪个？子代理的上下文与权限来自哪里？
+- permissions 规则的三字段、求值顺序与无匹配行为？基础策略与叠加顺序是什么？已保存批准与 `policies` 谁压谁？
+- 四个可见内置 agent 与隐藏维护 agent 是什么？如何覆盖、禁用与设默认？
+- command 的 frontmatter 字段与 `subagent` 三态行为？模型选择的优先级？
+- `$ARGUMENTS`、位置占位符、回退各如何展开？引号与「最高编号吞掉其余」规则？
+- shell 块何时、何地、以何种身份运行？为什么它不触发权限审批？`@路径` 为什么不展开？
+- V1 与 V2 frontmatter 按什么规则判别？混用两代字段会发生什么？
+
+## 参考资料
+
+- [Agents — OpenCode 官方文档（V2）](https://opencode.ai/docs/agents/)
+- [Commands — OpenCode 官方文档（V2）](https://opencode.ai/docs/commands/)
+- [Permissions — OpenCode 官方文档（V2）](https://opencode.ai/docs/permissions/)
+- [Migrate from V1 — OpenCode 官方文档（V2）](https://opencode.ai/docs/migrate-v1/)
+- [opencode.json 配置 Schema](https://opencode.ai/config.json)

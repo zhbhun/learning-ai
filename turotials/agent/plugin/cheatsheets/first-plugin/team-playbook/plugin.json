@@ -1,0 +1,7 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "team-playbook",
+  "version": "1.0.0",
+  "description": "团队工程约定速查：最小 Agent 插件示例",
+  "license": "MIT"
+}

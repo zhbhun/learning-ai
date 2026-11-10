@@ -1,0 +1,53 @@
+{
+  "name": "team-plugins",
+  "owner": {
+    "name": "Team Example",
+    "email": "team@example.com",
+    "url": "https://example.com"
+  },
+  "metadata": {
+    "description": "Team Example 的插件目录",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "release-notes",
+      "source": "./plugins/release-notes",
+      "description": "按提交记录整理仓库发布说明"
+    },
+    {
+      "name": "docs-search",
+      "source": {
+        "source": "github",
+        "repo": "example/docs-search",
+        "ref": "main",
+        "sha": "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b"
+      }
+    },
+    {
+      "name": "pkg-helper",
+      "source": {
+        "source": "npm",
+        "package": "@example/pkg-helper",
+        "version": "1.2.0"
+      }
+    },
+    {
+      "name": "legacy-tool",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/example/legacy-plugins.git",
+        "path": "plugins/legacy-tool",
+        "ref": "main"
+      }
+    },
+    {
+      "name": "audit-pack",
+      "source": {
+        "source": "archive",
+        "url": "https://example.com/dist/audit-pack-1.0.0.tar.gz",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  ]
+}

@@ -1,0 +1,233 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="codex-plugins" title="Codex 客户端/Codex 插件与市场" name="Docs" />
+
+# Codex 插件与市场
+
+Codex 已采用 agent-plugins.org 的 Agent Plugins 标准作为插件包格式：标准清单 `plugin.json` 放在插件根目录，`skills/` 与 `mcp.json` 按固定路径自动发现；Codex 专有配置有两条通路——根清单内的 `extensions."com.openai"`（现行写法）与 `.codex-plugin/plugin.json` 兼容叠加层。分发与安装靠 `marketplace.json` 市场清单加 `codex plugin` 命令族，仓库级启停写在 `config.toml`。本课讲三层清单的关系、市场的组织方式与命令启停；最小可移植插件的组装与首次加载见 [1.3 第一个插件](?path=/docs/first-plugin--docs)，技能编写见 [3.1 Codex Skills](?path=/docs/codex-skills--docs)，`config.toml` 的 MCP 服务器与审批细节见 [3.3 Codex 配置与 MCP](?path=/docs/codex-config-mcp--docs)。
+
+插件从市场到生效的完整链条：
+
+```mermaid
+flowchart LR
+  M["marketplace.json<br/>市场清单"] --> A["marketplace add<br/>注册市场"]
+  A --> P["/plugins<br/>安装与启停"]
+  P --> C["plugins/cache<br/>磁盘缓存"]
+  C --> S["新会话生效<br/>skills + MCP + hooks"]
+```
+
+市场清单顶层是 `name`、`interface.displayName` 和 `plugins[]` 数组；条目的关键字段如下（后文逐项展开）：
+
+| 字段 | 取值 | 说明 |
+| --- | --- | --- |
+| name | 插件名字符串 | 市场内的插件标识 |
+| source | local / url / git-subdir / npm | 四类来源；local 可简写为纯字符串路径 |
+| policy.installation | AVAILABLE / INSTALLED_BY_DEFAULT / NOT_AVAILABLE | 可选装 / 默认安装 / 不开放安装 |
+| policy.authentication | ON_INSTALL | 安装时认证；缺省则在首次使用时 |
+| category | 分类字符串 | 如 Productivity，条目建议始终携带 |
+
+## 快速上手
+
+三步跑通"注册市场 → 安装 → 新会话生效"：
+
+1. 终端里注册官方示例市场。`openai/plugins` 仓库的市场清单位于默认路径 `.agents/plugins/marketplace.json`，可直接用 `owner/repo` 缩写注册：
+
+```bash
+codex plugin marketplace add openai/plugins
+```
+
+2. 启动 `codex`，输入 `/plugins` 打开插件浏览器：插件按市场分组，从刚注册的市场安装一个插件；需要临时启停时按 Space 切换。
+
+3. 开启一个新会话验证：插件携带的技能与 MCP 工具此时才进入会话——官方明确要求安装后开新会话。
+
+## 清单与叠加层
+
+一份 Codex 插件只有一份标准清单在根目录；Codex 专有配置有两个来源：根清单 `extensions."com.openai"`（object 形式，现行写法）与 `.codex-plugin/plugin.json`（兼容叠加层）。关键关系是**替换而非合并**：object 形式的 `extensions."com.openai"` 会整体取代叠加层，作为 OpenAI 专有配置的唯一来源；该字段缺省时，叠加层才被读取。`.claude-plugin/` 则是面向 Claude 生态的第三方兼容面。
+
+```mermaid
+flowchart TD
+  R["plugin.json（根）<br/>标准清单：schema · name · skills/ · mcp.json"] --> E["extensions.com.openai<br/>现行写法：内联 OpenAI 专有配置"]
+  R --> O[".codex-plugin/plugin.json<br/>兼容叠加层：E 缺省时启用"]
+  E -- "object 整体取代叠加层，不合并" --> O
+  C[".claude-plugin/marketplace.json<br/>Claude 格式市场清单"] -. "ChatGPT 桌面端兼容读取" .-> R
+```
+
+### 标准清单 plugin.json
+
+根目录 `plugin.json` 沿用 Agent Plugins schema。官方最小示例含四个字段，完整清单再加描述性字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| $schema | 指向 `https://agent-plugins.org/schemas/1.0.0/plugin.schema.json` |
+| name | kebab-case 稳定标识，插件宿主用它识别插件 |
+| version | 版本号，官方示例为 `0.1.0` |
+| description | 一句话说明 |
+| author | `{name, email, url}` 对象 |
+| homepage / repository | 主页与仓库地址 |
+| license | 许可证字符串，如 `MIT` |
+| keywords | 关键词数组，如 `["research", "crm"]` |
+
+两个固定路径不在清单里声明：
+
+- `skills/<skill-name>/SKILL.md`——可移植包从根 `skills/` 目录自动发现技能，"manifest doesn't need a `skills` field"。
+- `mcp.json`——写 Agent Plugins MCP schema 与 `mcpServers` 下的具名条目，远程服务器显式声明传输类型（如 `"type": "streamable-http"`）。官方提醒"不要只是把 `.mcp.json` 改名"：可移植格式要求每个服务器声明 transport `type`。MCP 语义见 [2.2 接入 MCP](?path=/docs/mcp-servers--docs)。
+
+### extensions.com.openai
+
+`extensions."com.openai"` 是 Codex 专有配置的现行载体，四个字段：
+
+| 字段 | 内容 | 说明 |
+| --- | --- | --- |
+| apps | 指向 `./.app.json` | 已注册 MCP 服务器的映射 |
+| hooks | 单路径、路径数组、内联 hooks 对象或其数组 | 显式声明会取代 `hooks/hooks.json` 的默认发现 |
+| onboardingSkill | 包内 SKILL.md 路径 | 在安装后的新会话（或安装所在会话）中调用 |
+| interface | 界面元数据对象 | 见下 |
+
+`interface` 可用字段：`displayName`、`shortDescription`、`longDescription`、`developerName`、`category`、`capabilities`（如 `["Read", "Write"]`）、`websiteURL`、`privacyPolicyURL`、`termsOfServiceURL`、`defaultPrompt`（数组）、`brandColor`、`composerIcon`、`logo`。
+
+插件自带 hooks 的边界：hook 路径以 `./` 开头并限定在插件根内；插件 hooks 属于非受管 hooks，Codex 默认跳过，直到用户审查并信任当前 hook 定义。审查与审批体系见 [3.3 Codex 配置与 MCP](?path=/docs/codex-config-mcp--docs)。
+
+### .codex-plugin 叠加层
+
+`.codex-plugin/plugin.json` 是可选的兼容回退：`extensions."com.openai"` 缺省时，它作为 OpenAI 专有配置的来源被读取，承载同类内容（apps、hooks、onboardingSkill、interface）。使用规则：
+
+- 目录里只放 `plugin.json`；它引用的 hooks、`.app.json` 与其他资源留在插件根。
+- 旧包可以直接在叠加层里声明 `hooks`。
+- 两种来源并存时，object 形式的 `extensions."com.openai"` 整体取代叠加层，"the two aren't merged"——改叠加层不会生效。
+
+存量生态仍在使用这个布局：OpenAI 官方示例仓库 `openai/plugins` 的每个插件目前仍以 `.codex-plugin/plugin.json` 为清单。现行指南的推荐写法是根标准清单加 `extensions."com.openai"`；新建插件应优先采用，叠加层留给存量包。本课目录下的 `plugin.json` 与 `.codex-plugin/plugin.json` 分别是两种写法的示例。
+
+### Claude 格式兼容
+
+Codex 为 Claude 生态保留了两个兼容面：
+
+- ChatGPT 桌面端会读取 `$REPO_ROOT/.claude-plugin/marketplace.json` 作为 legacy 兼容市场——同一个仓库可以同时给 Claude Code 用户提供市场入口。
+- 运行插件 hooks 时，Codex 在 `PLUGIN_ROOT` / `PLUGIN_DATA` 之外同时设置 `CLAUDE_PLUGIN_ROOT` / `CLAUDE_PLUGIN_DATA`，兼容已有的 Claude 插件 hook 脚本。
+
+### 版本演进
+
+第三方记录称 Codex 自 0.146.0 开始引入 Agent Plugins、0.147.0 扩展了可移植格式；这两个版本号未能从 openai/codex 官方 changelog 直接核实，仅作演进背景参考（不确定标注）。判断当前能力时，以本机 `codex --version` 与实际命令行为为准。
+
+## 市场清单 marketplace.json
+
+市场清单回答"从哪装、谁能装"。它有两个官方位置：
+
+- 仓库级：`$REPO_ROOT/.agents/plugins/marketplace.json`，随仓库共享给全部协作者。
+- 个人级：`~/.agents/plugins/marketplace.json`，只作用于本机。
+
+`plugins[]` 里每个条目用 `source` 指向插件本体，四类来源：
+
+| source | 写法 | 说明 |
+| --- | --- | --- |
+| local | `{"source": "local", "path": "./plugins/my-plugin"}` | 指向仓库内目录；可简写为纯字符串 `"./plugins/my-plugin"` |
+| url | `"source": "url"` + Git URL | 整个 Git 仓库根作为一个插件 |
+| git-subdir | `url` + `path`，可选 `ref` / `sha` | 定位仓库内子目录 |
+| npm | `package` 必填，`version` 与 `registry`（HTTPS）可选 | npm 下载不执行生命周期脚本 |
+
+条目还应带上 `policy.installation`（`AVAILABLE` 可选装 / `INSTALLED_BY_DEFAULT` 默认安装 / `NOT_AVAILABLE` 不开放）与 `policy.authentication`（`ON_INSTALL` 表示安装时认证，缺省则在首次使用时认证），以及 `category` 分类。市场加载遇到无法解析的条目时会跳过该条目，而不是让整个市场失败。
+
+本课目录下的 `marketplace.json` 是一份覆盖 local、git-subdir、npm 三类来源的完整示例。官方示例仓库 `openai/plugins` 的默认市场就在 `.agents/plugins/marketplace.json`，指向其 `plugins/` 目录；使用 API-key 登录的用户另有 `.agents/plugins/api_marketplace.json`。
+
+## codex plugin 命令族
+
+`codex plugin marketplace` 子命令负责市场的注册与更新；插件本身的安装与卸载在 `/plugins` 浏览器里完成，命令族没有安装子命令：
+
+```bash
+# 注册市场：GitHub 缩写、Git URL 或本地目录
+codex plugin marketplace add owner/repo
+codex plugin marketplace add owner/repo --ref main            # --ref 固定 Git ref
+codex plugin marketplace add https://github.com/example/plugins.git --sparse .agents/plugins
+codex plugin marketplace add ./local-marketplace-root
+
+# 查看 / 更新 / 移除
+codex plugin marketplace list
+codex plugin marketplace upgrade                              # 更新全部市场
+codex plugin marketplace upgrade marketplace-name             # 更新单个市场
+codex plugin marketplace remove marketplace-name
+```
+
+- 市场来源三类：`owner/repo` GitHub 缩写、HTTP(S)/SSH Git URL、本地目录。
+- `--sparse` 可重复，用于只拉取仓库中选定的目录；仅对 Git 来源有效。
+- `--ref` 把市场固定在某个 Git ref 上。
+
+### /plugins 插件浏览器
+
+安装、卸载与启停的界面入口在 Codex CLI 会话内：
+
+- 输入 `/plugins` 打开插件浏览器；插件按市场分组，通过市场标签页切换。
+- 浏览器里安装或卸载插件，按 Space 切换单个插件的启停。
+- 安装后需开启新会话，插件携带的技能与工具才生效。
+- ChatGPT 与 Codex 共用同一公共插件目录（OpenAI / workspace / Personal 标签），公共插件在两侧都可发现。
+- IDE 扩展不支持插件：浏览与安装请用 ChatGPT 桌面应用或 Codex CLI。
+- 公共目录安装的插件可在浏览器里选 Uninstall plugin 卸载；workspace 安装的插件可能没有该选项。
+
+### 本地插件与磁盘缓存
+
+不经市场的手动安装路径：
+
+- 把插件复制到 `$REPO_ROOT/plugins/`（仓库级）或 `~/.codex/plugins/`（个人级），然后重启 ChatGPT 桌面应用。
+- 经市场安装的插件缓存在 `~/.codex/plugins/cache/<市场名>/<插件名>/<版本>/`；本地插件的版本号为 `local`。
+- hooks 只支持"手动安装在 Codex 桌面端"的插件，这类插件不进入公共目录。
+
+## 启停配置
+
+仓库级启停写在项目 `config.toml`，键格式为 `插件名@市场名`：
+
+```toml
+[plugins."my-plugin@local-repo"]
+enabled = true    # false 为停用但不卸载
+```
+
+- `enabled = false` 停用插件但不卸载，重新打开即恢复。
+- Codex 只为受信任项目加载项目配置；项目设置覆盖用户级与受管默认。
+- 这套启停只作用于本地市场插件（CLI 与桌面端），不作用于 workspace 导入的插件。
+- 插件内 MCP 服务器的逐服务器策略（`[plugins."my-plugin".mcp_servers.docs]` 的 `enabled`、`default_tools_approval_mode`、`enabled_tools` 与逐工具 `approval_mode`）属于审批体系，见 [3.3 Codex 配置与 MCP](?path=/docs/codex-config-mcp--docs)。
+
+## 最佳实践
+
+- **新插件用根标准清单加 extensions.com.openai。** `.codex-plugin` 是兼容回退；两种来源并存时 object 整体取代叠加层，双份配置必然漂移，新建插件只写一处。
+- **同仓多客户端并存。** 根标准清单与 `.codex-plugin/`、`.claude-plugin/` 兼容文件可以同仓共存，各客户端各取所需；路径映射与迁移策略见 [7.1 多客户端兼容](?path=/docs/multi-client-portability--docs)。
+- **市场条目补全策略字段。** 官方建议每个条目始终携带 `policy.installation`、`policy.authentication` 与 `category`；缺省认证会推迟到首次使用，敏感插件应显式写 `ON_INSTALL`。
+- **需要不可信分发时选 npm 来源。** npm 下载不执行生命周期脚本，包内容不会在安装期获得执行机会。
+- **面向公共目录的插件不要依赖 hooks。** hooks 只支持桌面手动安装场景、默认不信任且不进公共目录；交互扩展优先走 skills 与 MCP。
+
+## 常见问题
+
+- `/plugins` 里装好了插件，技能和 MCP 工具却没出现
+  开一个新会话再验证：官方要求安装后开启新会话，插件携带的技能与工具才会进入会话。
+- IDE 扩展里找不到插件入口
+  IDE 扩展不支持插件。用 Codex CLI 的 `/plugins` 或 ChatGPT 桌面应用浏览与安装。
+- 同时写了 `extensions."com.openai"` 和 `.codex-plugin/plugin.json`，改叠加层不生效
+  object 形式的 `extensions."com.openai"` 会整体取代叠加层，两者不合并。删除叠加层，或把要改的内容并入 object。
+- 某个市场条目在插件浏览器里没出现
+  市场加载会跳过无法解析的条目而不是整体报错。核对该条目的 `name` 与 `source`（local 路径、git 的 `url`/`ref`、npm 的 `package` 名）。
+- 公共目录里 workspace 安装的插件找不到卸载按钮
+  workspace 安装的插件可能没有 Uninstall plugin 选项；个人安装的插件可在插件浏览器里卸载。
+- 插件的 hooks 没有执行
+  插件自带 hooks 默认不受信任：Codex 会跳过，直到用户审查并信任当前 hook 定义；且 hooks 只支持手动安装在 Codex 桌面端的插件。审查入口见 [3.3 Codex 配置与 MCP](?path=/docs/codex-config-mcp--docs)。
+
+## 总结回顾
+
+摘要：
+
+Codex 采用 Agent Plugins 标准作为插件包格式：根目录 `plugin.json`（`$schema` 指向 1.0.0 schema，`name` 用 kebab-case，`author`/`homepage`/`repository`/`license`/`keywords` 补全描述），`skills/` 与 `mcp.json` 按固定路径自动发现，MCP 条目显式声明 transport `type`。Codex 专有配置两条通路：根清单 `extensions."com.openai"`（`apps`、`hooks`、`onboardingSkill`、`interface`）是现行写法；`.codex-plugin/plugin.json` 是兼容叠加层，仅在前者缺省时启用——object 形式整体取代叠加层、不合并。面向 Claude 生态的兼容面有二：ChatGPT 桌面端读取 `.claude-plugin/marketplace.json`，hooks 同时注入 `CLAUDE_PLUGIN_ROOT`/`CLAUDE_PLUGIN_DATA`。分发靠 `marketplace.json`（`$REPO_ROOT/.agents/plugins/` 或 `~/.agents/plugins/`），条目用 `name` + `source`（local/url/git-subdir/npm）+ `policy.installation`/`policy.authentication` + `category` 描述，解析失败的条目被跳过。`codex plugin marketplace add/list/upgrade/remove` 负责注册与更新市场，会话内 `/plugins` 浏览器负责安装、卸载与 Space 启停（安装后需开新会话；IDE 扩展不支持插件）；本地插件复制到 `plugins/` 目录，安装缓存位于 `~/.codex/plugins/cache/<市场>/<插件>/<版本>/`。仓库级启停写在 `config.toml` 的 `[plugins."名字@市场"]` 的 `enabled`，停用不卸载，项目配置仅对受信任项目加载。
+
+一句话：
+
+> 标准清单为根、叠加层为兼容扩展——Codex 专有配置一旦写成 `extensions."com.openai"` 对象，就整体取代 `.codex-plugin` 叠加层；市场与命令族只负责把这份清单装进会话。
+
+知识要点：
+
+- `plugin.json` 的标准字段有哪些？为什么 `skills/` 和 `mcp.json` 不需要在清单里声明？
+- `extensions."com.openai"` 能承载哪些字段？它与 `.codex-plugin/plugin.json` 是合并还是替换关系？
+- `marketplace.json` 放在哪两个位置？条目的 `source` 有哪四类、各自怎么写？
+- `policy.installation` 的三个取值分别意味着什么？`policy.authentication` 缺省时认证发生在何时？
+- `codex plugin marketplace add` 支持哪三种来源？`--ref` 与 `--sparse` 各自的作用与限制？
+- `/plugins` 浏览器能做什么？为什么安装后要开新会话？哪些界面不支持插件？
+- `config.toml` 的 `[plugins."my-plugin@local-repo"]` 如何启停插件？对哪些插件生效、对哪些不生效？
+
+## 参考资料
+
+- [Build plugins — OpenAI 开发者文档](https://developers.openai.com/plugins/build/plugins)
+- [Plugins — Codex 官方文档](https://learn.chatgpt.com/docs/plugins)
+- [openai/plugins — OpenAI 官方示例插件市场](https://github.com/openai/plugins)

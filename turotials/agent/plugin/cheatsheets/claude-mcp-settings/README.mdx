@@ -1,0 +1,353 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="claude-mcp-settings" title="Claude Code 客户端/MCP 与 settings" name="Docs" />
+
+# MCP 与 settings
+
+Claude Code 的运行时行为由两份配置面控制。**MCP 配置**决定接哪些外部服务器：作用域选存储位置（本机、项目共享或全局），`.mcp.json` 文件与 `claude mcp` 命令是两条写入口，同名冲突由优先级裁决。**settings** 决定 Claude Code 本身怎么跑：权限规则、模型、hooks、插件开关写在五层 settings 文件里，标量键高层覆盖、列表键跨层合并。两套体系共用同一个裁决思想——位置 + 优先级。读完本课你应能预测：写进 project 作用域的服务器提交后全团队可用但首次使用需审批；`deny` 规则在任何一层都能压过 `allow`。
+
+边界：插件内自带 MCP 的命名规则（`plugin:` 前缀与 `mcp__plugin_` 工具全名）与 `${CLAUDE_PLUGIN_ROOT}` 展开见 [4.2 Claude Code 插件与市场](?path=/docs/claude-plugins--docs)；hooks 配置结构与事件协议见 [4.3 Hooks 与子代理](?path=/docs/claude-hooks-subagents--docs)，本课只讲 `hooks` 键放在 settings 哪一层；`skillOverrides` 四档语义见 [4.1 Claude Code Skills](?path=/docs/claude-skills--docs)；Agent Plugins 标准的 mcp.json（stdio / streamable-http / sse）属 [2.2 接入 MCP](?path=/docs/mcp-servers--docs)，与本课的 Claude Code 专有格式不同源。
+
+**MCP 三作用域**：
+
+| 作用域 | 存储位置 | 共享性 | 同名优先级 |
+| --- | --- | --- | --- |
+| `local`（默认） | `~/.claude.json`（当前项目的条目下） | 仅本机本项目 | 最高 |
+| `project` | 项目根 `.mcp.json`，随版本库提交 | 团队共享 | 次于 local |
+| `user` | `~/.claude.json` | 仅本机，全部项目生效 | 次于 project |
+| `plugin` | 插件自带的 `.mcp.json` 或清单 `mcpServers` 键 | 随插件分发 | 最低 |
+
+同名冲突时**整个条目**取最高优先级来源，不合并字段。企业托管配置 `managedMcpServers` 在所有作用域之上（v2.1.259+），claude.ai 连接器排在 plugin 之后。
+
+**settings 文件优先级**：
+
+| 优先级 | 文件 | 说明 |
+| --- | --- | --- |
+| 1 | 托管设置 `managed-settings.json` | 组织 / MDM 统一下发 |
+| 2 | `--settings <file-or-json>` 命令行标志 | 仅当前会话；不能设置 Managed 或 Global config 键 |
+| 3 | `.claude/settings.local.json` | 项目个人覆盖，gitignore 不提交 |
+| 4 | `.claude/settings.json` | 项目共享，随仓库提交 |
+| 5 | `~/.claude/settings.json` | 用户全局 |
+
+标量键高层覆盖低层；`permissions.allow` 这类列表键跨文件合并。除这四份 settings，Claude Code 还自写第五份 `~/.claude.json` 存全局状态（账号、MCP local / user 服务器、逐项目信任决定）——它是状态文件，不是优先级链的一员。
+
+## 快速上手
+
+两步把一个 MCP 服务器和一条免确认命令接进当前项目（本机需有 Node，`npx` 可用）：
+
+1. 添加一个 stdio 服务器并确认连通：
+
+```bash
+claude mcp add my-test-server -- npx -y @modelcontextprotocol/server-everything
+claude mcp list
+```
+
+`server-everything` 是 MCP 官方测试服务器。`claude mcp list` 显示 `✔ Connected` 即接入成功；条目默认写进 local scope（`~/.claude.json` 当前项目条目下，仅本机本项目生效）。换成 `--scope project` 则写进项目根 `.mcp.json`，提交后团队共享——project 作用域服务器首次使用需审批，选择记录在本机，`claude mcp reset-project-choices` 可重置。
+
+2. 给 `npm test` 放行，写进 `.claude/settings.json`：
+
+```json
+{
+  "permissions": {
+    "allow": ["Bash(npm test)"]
+  }
+}
+```
+
+新会话里让 Claude 跑 `npm test`：不再弹权限确认。会话内 `/mcp` 查看各服务器状态，`/status` 的 `Setting sources` 行确认这份 settings 被读取。
+
+## MCP 配置
+
+服务器的接入路径有三条：直接写作用域对应的配置文件（local / user 在 `~/.claude.json`，project 在 `.mcp.json`）、用 `claude mcp` 命令写、或由插件与 claude.ai 连接器自带。三条路径最终汇成一张服务器表，按开场优先级表裁决同名。本节从条目格式讲到命令、裁决与鉴权。
+
+### 服务器条目与传输类型
+
+条目写在顶层 `mcpServers` 映射下，键是服务器名（只允许字母、数字、连字符、下划线）。四种传输类型：
+
+| type | 方向 | 必需字段 | 其他字段 |
+| --- | --- | --- | --- |
+| `stdio`（默认） | 本地子进程 | `command` | `args`、`env` |
+| `http`（别名 `streamable-http`） | 远程 Streamable HTTP | `url` | `headers`、`headersHelper`、`timeout`、`alwaysLoad` |
+| `sse` | 远程 SSE | `url` | 同 http；已弃用，新配置用 `http` |
+| `ws` | 远程 WebSocket | `url` | 同 http；鉴权只走 headers |
+
+- JSON 条目写了 `url` 却没写 `type`：按 stdio 解释并跳过——远程条目必须显式写 type。
+- `type: "sdk"` 条目只在 SDK 宿主里生效，别处跳过。
+- project 作用域的条目可加 `timeout`（毫秒）。
+
+本课示例 `mcp.json` 是一份两条目的 `.mcp.json`：stdio 服务器用 `${CLAUDE_PROJECT_DIR:-.}` 指向项目根，http 服务器用 `${VAR:-default}` 展开 base URL、`${API_KEY}` 带认证头：
+
+```json
+{
+  "mcpServers": {
+    "fs-tools": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-everything"],
+      "env": { "FS_ROOT": "${CLAUDE_PROJECT_DIR:-.}" }
+    },
+    "api-server": {
+      "type": "http",
+      "url": "${API_BASE_URL:-https://api.example.com}/mcp",
+      "headers": {
+        "Authorization": "Bearer ${API_KEY}",
+        "X-Client": "claude-code"
+      }
+    }
+  }
+}
+```
+
+### 环境变量展开
+
+`.mcp.json` 的值支持变量展开，位置覆盖 `command`、`args`、`env`、`url`、`headers`：
+
+- 两种形式：`${VAR}` 直接展开；`${VAR:-default}` 未设置时取默认。变量值为空字符串算"已设置"，默认值不生效。
+- 未设置且无默认：条目仍会加载，值保持字面 `${VAR}` 文本并给出警告。
+- **凭据类名单变量在远程 `url` / `headers` 中不展开**（读作空），`:-default` 也被忽略——名单如 `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`AWS_BEARER_TOKEN_BEDROCK`、`NPM_TOKEN`、`HTTPS_PROXY`，用于防止把机密写进发给远程服务器的请求。名单可能随版本演进，别依赖它，敏感值一律不进共享文件（见 7.4）。
+- stdio 服务器进程环境里有 `CLAUDE_PROJECT_DIR`（项目根）。project `.mcp.json` 引用它要写 `${CLAUDE_PROJECT_DIR:-.}`（加载配置时它还未注入）；插件配置里则直接替换（见 4.2）。
+
+### claude mcp 命令族
+
+| 命令 | 作用 |
+| --- | --- |
+| `claude mcp add <name> <url>` / `claude mcp add <name> -- <command...>` | 添加服务器。`--transport http\|sse\|stdio`（`-t`，默认 stdio）、`--scope local\|project\|user`（`-s`，默认 local）、`--header`（`-H`）、`--env KEY=value`（`-e`，可多对） |
+| `claude mcp add-json <name> '<json>'` | 直接贴单个条目的 JSON——不含 `mcpServers` 包装 |
+| `claude mcp list` | 列出全部服务器与健康状态（`✔ Connected` / `✘ Failed to connect`） |
+| `claude mcp get <name>` | 单个服务器详情；插件的 stdio / ws 凭据会被打码 |
+| `claude mcp remove <name> [--scope <scope>]` | 删除条目，同时删除存储的 OAuth 令牌与客户端注册（不在授权服务器端撤销） |
+| `claude mcp login <name>` / `claude mcp logout <name>` | 在 shell 侧完成 / 清除 OAuth 登录 |
+| `claude mcp reset-project-choices` | 重置对 `.mcp.json` 的审批选择 |
+| 会话内 `/mcp` | 查看状态、浏览器 OAuth 认证、禁用 / 重连；`/mcp reconnect all` 全量重连（v2.1.284+） |
+
+常用写法：
+
+```bash
+# stdio：-- 之后是启动命令
+claude mcp add my-server -- npx -y @example/mcp-server
+
+# http 远程：带认证头
+claude mcp add --transport http api-server https://api.example.com/mcp \
+  --header "Authorization: Bearer $API_KEY"
+
+# 整段 JSON；其中 ${API_KEY} 由 Claude Code 展开，不经 shell
+claude mcp add-json api-server '{"type": "http", "url": "https://api.example.com/mcp", "headers": {"Authorization": "Bearer ${API_KEY}"}}'
+```
+
+非交互运行（`claude -p`）弹不出 `/mcp` 面板——需要 OAuth 的服务器先在交互会话里登录，浏览器回跳失败时可粘贴回调地址。
+
+### 同名裁决、审批与禁用
+
+- 同名冲突按 local > project > user > plugin 裁决，**整个条目**取最高来源，不做字段合并。三作用域之间按名字匹配；插件与 claude.ai 连接器按 endpoint 匹配。
+- 企业托管的 `managedMcpServers` 在一切之上（v2.1.259+）。
+- project 作用域服务器首次使用需审批，选择记录在本机；`claude mcp reset-project-choices` 重置。
+- 会话内禁用服务器记录在 `~/.claude.json` 的逐项目 `disabledMcpServers`（opt-out）与 `enabledMcpServers`（默认关闭的内置服务器 opt-in）。
+- 注意：MCP 的 `local` scope 与 settings 的 `.claude/settings.local.json` 无关——两个"local"不是一回事。
+
+### 远程鉴权：headers、headersHelper 与 OAuth
+
+远程服务器三层鉴权，按优先使用顺序：
+
+1. **静态 `headers`**：随条目写死，值支持 `${VAR}` 展开。
+2. **`headersHelper`**：每次连接时运行一条命令，其输出的 JSON 对象（字符串键值）合并进 headers。shell 中运行、限 10 秒、每次连接重新执行不缓存；同名键覆盖静态 headers；输出含 `Authorization` 时该服务器不再走 OAuth；401 / 403 会触发一次 helper 重跑并重试。
+3. **OAuth**：默认自动发现（先 RFC 9728 `/.well-known/oauth-protected-resource`，回退 RFC 8414 `/.well-known/oauth-authorization-server`）。手动注册的应用用 `oauth` 对象声明：
+
+```json
+{
+  "type": "http",
+  "url": "https://api.example.com/mcp",
+  "oauth": {
+    "clientId": "my-client-id",
+    "callbackPort": 8080,
+    "scopes": "read write"
+  }
+}
+```
+
+- `oauth.scopes` 覆盖发现到的 scopes；`offline_access` 在服务端声明支持时自动追加；`authServerMetadataUrl` 可显式指定授权服务器元数据地址（必须 https）。
+- CLI 侧对应 `--client-id`、`--client-secret`（交互输入、掩码回显或 `MCP_CLIENT_SECRET` 环境变量）、`--callback-port`（默认随机可用端口，回调地址形如 `http://localhost:PORT/callback`）、`--no-browser`。
+- OAuth 只对远程服务器生效；`--client-id` / `--client-secret` 不适用于 stdio。
+
+## settings 配置
+
+settings 是行为配置层：四份 settings 文件组成优先级链（开场表），`~/.claude.json` 是 Claude Code 自写的全局状态文件。`CLAUDE_CONFIG_DIR` 可整体迁移 settings、会话历史与插件的根目录（Windows 上 `~/.claude` 即 `%USERPROFILE%\.claude`）。
+
+### 文件分工与合并规则
+
+| 文件 | 定位 |
+| --- | --- |
+| `~/.claude/settings.json` | 个人全局行为配置 |
+| `.claude/settings.json` | 项目共享行为配置，随仓库提交 |
+| `.claude/settings.local.json` | 项目个人覆盖，gitignore |
+| `managed-settings.json` | 组织 / MDM 托管 |
+| `~/.claude.json` | Claude Code 自写：账号、MCP local / user 服务器、逐项目信任决定、`/config` 写入的全局配置 |
+
+合并规则：
+
+- **标量键**高层覆盖低层。
+- **列表键**（如 `permissions.allow`、`permissions.deny`）跨文件合并。
+- 少数键不合并：`fallbackModel` 整条取最高优先级来源；`availableModels` 在托管层定义时忽略其他层。
+- 环境变量不在优先级链里，每个键值对自行裁决——如 `ANTHROPIC_MODEL` 压过任何文件里的 `model` 键。
+
+文件纪律与排查：
+
+- settings 文件是严格 JSON：`//` 注释与尾逗号都是语法错误；`$schema` 指向 `https://json.schemastore.org/claude-code-settings.json`。
+- 会话中热加载；例外：`model`、`effortLevel`、`modelSettings`、`requiredMinimumVersion` 等仅启动时读取。
+- `/status` 的 `Setting sources` 行显示当前生效来源；`claude doctor` 列出被拒绝的条目。
+- `~/.claude.json` 解析失败时 `-p` 运行直接退出，坏文件被备份到 `~/.claude/backups/.claude.json.corrupted.<timestamp>`。
+
+### 权限规则语法
+
+`permissions` 用三张列表表达裁决——`allow` 直接放行、`ask` 每次确认、`deny` 直接拒绝。规则形式是 `Tool` 或 `Tool(specifier)`，裸工具名匹配该工具的全部使用：
+
+| 工具 | 规则形式 | 示例 |
+| --- | --- | --- |
+| Bash | 精确命令 / 前缀通配 | `Bash(npm run lint)`、`Bash(npm run test *)`、`Bash(git log *)` |
+| Read / Edit | gitignore 风格路径 | `Read(./.env)`、`Read(./.env.*)`、`Edit(/src/**/*.ts)`、`Read(//Users/alice/secrets/**)` |
+| WebFetch | 域名 | `WebFetch(domain:example.com)`、`WebFetch(domain:*.example.com)` |
+| Agent | 子代理名 | `Agent(Explore)` |
+| MCP | `mcp__<server>` / `mcp__<server>__<tool>` | `mcp__puppeteer`、`mcp__puppeteer__puppeteer_navigate` |
+
+`Write`、`NotebookEdit`、`Glob`、`Grep` 不吃路径 specifier——分别用 `Edit(path)` 与 `Read(path)` 表达。
+
+Bash 规则的通配语义：
+
+- 精确匹配不带通配：`Bash(npm run build)` 只匹配这一条命令。
+- 前缀通配 `Bash(npm run *)` 匹配 `npm run build`、`npm run test --watch` 与裸 `npm run`，不匹配 `npm install`。
+- `:*` 后缀等价于尾部空格通配：`Bash(ls:*)` ≡ `Bash(ls *)`，且只认结尾处。
+- 空格是分隔符：`Bash(ls *)` 不匹配 `lsof`；`Bash(ls*)` 会把 `lsof` 也匹配进来。
+- `*` 放对位置：`Bash(git log *)` 只放行 git log；`Bash(git * main)` 这种子命令前的 `*` 触发启动警告。
+- 复合命令按 `&&`、`||`、`;`、`|` 等拆开，每个子命令都要被放行；`timeout`、`xargs` 等已知安全包装会被剥掉再匹配。
+
+路径规则四种锚点：
+
+| 前缀 | 相对什么 | 示例 |
+| --- | --- | --- |
+| `//path` | 文件系统根（真绝对路径） | `Read(//Users/alice/secrets/**)` |
+| `~/path` | 家目录 | `Read(~/Documents/*.pdf)` |
+| `/path` | settings 来源（project / local → 项目主工作目录；user → `~/.claude/`） | `Edit(/src/**/*.ts)` |
+| `path` / `./path` | cwd | `Read(*.env)` |
+
+- `/Users/alice/file` 不是绝对路径——单 `/` 前缀是"相对 settings 来源"；真绝对路径要写 `//`。
+- `Read(.env)` 等价 `Read(**/.env)`（任意深度）。
+- 同一单段模式在 allow 下只匹配 cwd 下的路径（`Edit(src/**)` 只匹配 `<cwd>/src`），在 deny / ask 下匹配任意深度的同名路径。
+- `!` 取反只能在本文件规则内挖例外，重新打开被上层 deny 挡住的目录无效。
+
+MCP 规则与限制：
+
+- `mcp__server` 与 `mcp__server__*` 匹配整个服务器；`mcp__server__tool` 匹配单个工具。
+- allow 侧通配必须以字面 `mcp__<server>__` 前缀开头且服务器段不含通配（`mcp__github__get_*` 可以，裸 `"*"` 会被跳过）；deny / ask 侧可用 `mcp__*`。
+- 服务器名里的 `.` 和空格会替换成 `_`；插件服务器全名是 `mcp__plugin_<plugin>_<server>__<tool>`（见 4.2）。
+- settings 文件里带括号的 `mcp__` 规则会被跳过。
+
+本课示例 `settings-permissions.json` 是一份可对照的 `.claude/settings.json` permissions 块，覆盖上面各形式：
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run lint)",
+      "Bash(npm run test *)",
+      "Edit(/src/**/*.ts)",
+      "WebFetch(domain:docs.example.com)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "mcp__puppeteer__puppeteer_navigate"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Agent(Explore)"
+    ],
+    "defaultMode": "acceptEdits",
+    "additionalDirectories": ["../shared-lib"]
+  }
+}
+```
+
+### 评估顺序与权限模式
+
+- 规则按 **deny → ask → allow** 评估，首条命中生效；特异性不改变顺序，allow 不能从 deny 里挖例外。deny 来自任何作用域都压过 allow，包括 CLI 标志。
+- 裸工具名 deny（如 `"Bash"`）把整个工具从 Claude 的上下文移除；带 specifier 的 deny（`Bash(rm *)`）只挡命中调用。
+- `permissions.defaultMode` 取值：`default`（别名 `manual`）、`acceptEdits`、`plan`、`auto`、`dontAsk`、`bypassPermissions`。**`auto` 与 `bypassPermissions` 在 project / local 文件里无效**，只接受 user / managed 层或 `--permission-mode` 标志。
+- `permissions.disableBypassPermissionsMode` / `permissions.disableAutoMode` 设为 `"disable"` 可封死危险模式，最合适的位置是托管层。
+- 工作目录 = 启动目录 + `--add-dir` / `/add-dir` + `permissions.additionalDirectories`。settings 里的 `additionalDirectories` 只授予文件访问；CLI 加的目录还会加载 skills、commands 与子代理。
+- `permissions.blockReadsOutsideWorkingDirectories` / `blockWritesOutsideWorkingDirectories` 在所有模式（含 bypassPermissions）下拒绝工作目录外的文件工具。
+- 提交进仓库的 settings 中，`allow` 规则与 `additionalDirectories` 要等 workspace trust 确认后才生效，`deny` 与 `ask` 立即生效；settings.local.json 未入库时其 allow 规则跳过 trust 步骤，但本地文件的 allow 压不过 project / managed 层的 ask。
+
+### 常用配置键速查
+
+| 键 | 作用与关键边界 |
+| --- | --- |
+| `permissions` | 权限规则与默认模式，见上两节 |
+| `model` | 模型别名或完整 ID；默认未设（用账户默认模型）；`--model` > `ANTHROPIC_MODEL` > 该键 |
+| `env` | 为每个会话及其子进程注入环境变量 |
+| `hooks` | 生命周期 hooks；结构、事件与退出码协议见 4.3，键可放任何 settings 层 |
+| `outputStyle` | 内置或自定义输出风格名（如 `"Explanatory"`）；默认未设（用默认风格） |
+| `apiKeyHelper` | 用自定义命令生成 API 凭据 |
+| `statusLine` | 用自定义命令渲染提示符下的状态栏 |
+| `skillOverrides` | 不改 SKILL.md 隐藏 / 折叠技能；四档语义见 4.1 |
+| `enabledPlugins` | 按作用域开关插件；local > project > user，登记规则见 4.2 |
+| `extraKnownMarketplaces` | 为仓库或组织注册市场 |
+| `disableAllHooks` | 一次关闭 hooks、自定义状态栏与自定义 `@` 文件建议 |
+| `cleanupPeriodDays` | 会话转录保留天数；默认 30 天（见 4.3） |
+| `alwaysThinkingEnabled` | `false` 关闭扩展思考；默认未设（支持思考的模型开启） |
+| `forceLoginMethod` | 限制登录方式（claude.ai / Claude Console / cloud gateway） |
+| `autoCompactEnabled` | 自动上下文压缩开关 |
+| `includeCoAuthoredBy` | 已弃用；用 `attribution` 控制 commit / PR 署名 |
+
+## 最佳实践
+
+- **共享与个人分层放。** 团队都要的 MCP 服务器进 project `.mcp.json` 提交；个人凭据一律 `${VAR}` 展开，不写字面 token；个人偏好进 `~/.claude/settings.json`，不想污染仓库的项目覆盖进 `.claude/settings.local.json`。
+- **deny 先行，allow 收窄。** 敏感路径（`.env*`、密钥目录）先 deny；allow 写到具体子命令（`Bash(git log *)` 而非 `Bash(git *)`）——deny 跨作用域压过一切 allow，是唯一可靠的兜底层。
+- **远程凭据走 headers 层之外。** 共享文件里的静态 headers 只放非敏感值；token 用 OAuth 或环境变量展开，并记住凭据类名单变量在远程 `url` / `headers` 中本来就不展开。
+- **服务器名只用安全字符。** 字母数字连字符下划线；避开含 `.`、空格或以 `_` 结尾的名字——它们会让权限规则与工具全名变复杂（插件前缀规则见 4.2）。
+
+## 常见问题
+
+- `.mcp.json` 里的远程条目被静默忽略
+  写了 `url` 却没写 `type` 的条目按 stdio 解释并跳过。远程条目显式写 `"type": "http"`（或 `ws`）。
+- `${VAR}` 没有展开
+  三种情况：变量未设置且没写 `${VAR:-default}`（按字面加载并警告）；变量属于凭据类名单（如 `ANTHROPIC_API_KEY`），在远程 `url` / `headers` 里永不展开；变量值为空字符串算已设置，`:-default` 不生效。
+- `claude mcp list` 显示 `✘ Failed to connect`
+  stdio 先查命令本机是否可用（`npx`、路径）；远程返回 401 / 403 是认证问题，交互会话里 `/mcp` 重新登录；`headersHelper` 超过 10 秒也会导致失败。
+- `mcp__` 权限规则完全不生效
+  settings 文件里带括号的 `mcp__` 规则会被跳过；allow 通配必须带字面 `mcp__<server>__` 前缀；服务器名里的 `.` 与空格已被替换成 `_`，按替换后的全名写。
+- `Bash(npm run test *)` 没放行 `npm install`
+  前缀通配只匹配前缀之后的尾部，`npm install` 不以 `npm run test` 开头。反过来 `Bash(ls*)` 会连 `lsof` 都放行——空格是分隔符，别省。
+- settings 改了没生效
+  `model`、`effortLevel` 等键只在启动时读取，重启会话；`/status` 看 `Setting sources` 确认文件真的被读取；`claude doctor` 列出被拒绝的条目；检查 JSON 是否有注释或尾逗号——严格 JSON 直接语法错误。
+- `defaultMode: "bypassPermissions"` 写进 project 文件不生效
+  `auto` 与 `bypassPermissions` 只接受 user / managed 层或 `--permission-mode` 标志；project / local 文件里的该值被忽略。
+- MCP 的 local scope 和 settings.local.json 搞混
+  MCP local scope 是 `~/.claude.json` 里当前项目条目下的服务器记录；settings.local.json 是项目内的权限与行为配置。两个"local"作用完全不同。
+
+## 总结回顾
+
+摘要：
+
+MCP 配置与 settings 是 Claude Code 的两份运行时配置面，共用"位置 + 优先级"的裁决思想。MCP 侧：条目写在 `mcpServers` 映射下，四种传输各有必需字段（stdio 本地子进程、http 远程、sse 已弃用、ws），远程条目漏写 `type` 会被按 stdio 解释并跳过；`${VAR}` / `${VAR:-default}` 在 command、args、env、url、headers 中展开，凭据类名单变量在远程 url / headers 中被拦下；`claude mcp add / add-json / list / get / remove / login / logout / reset-project-choices` 是 shell 侧入口，`/mcp` 是会话内入口；同名冲突整个条目取 local > project > user > plugin 的最高来源，企业 `managedMcpServers` 在一切之上，project 条目首次使用需审批。settings 侧：四份文件按 managed > `--settings` > local > project > user 组成优先级链，标量键高层覆盖、列表键跨文件合并；权限规则按 deny → ask → allow 首条命中生效，deny 跨作用域压过 allow；Bash 前缀通配、路径四锚点（`//`、`~/`、`/`、`./`）、`mcp__` 全名规则各有精确语义；`auto` 与 `bypassPermissions` 两种默认模式不接受 project / local 层。全局状态（账号、MCP local / user 服务器、逐项目信任）在 Claude Code 自写的 `~/.claude.json`，不在优先级链内。
+
+一句话：
+
+> 配置冲突的裁决不靠书写顺序，靠位置：MCP 服务器整个条目取最高作用域，settings 标量取最高层、列表跨层合并、deny 压过一切。
+
+知识要点：
+
+- 三作用域各存在哪个文件？同名冲突裁决时合并字段吗？
+- stdio 与 http 条目各必需什么字段？`url` 条目漏写 `type` 会怎样？
+- `${VAR}` 在哪些字段展开？为什么 `ANTHROPIC_API_KEY` 在远程 headers 里不展开？
+- `claude mcp add` 的两个默认值（transport、scope）是什么？`add-json` 传包装对象还是单个条目？
+- settings 五层优先级从高到低是哪些文件？哪些键跨文件合并、哪些不合并？
+- 权限规则的评估顺序是什么？allow 能反转 deny 吗？
+- `Bash(ls *)` 与 `Bash(ls*)` 差在哪？路径规则四种锚点各相对什么？
+- `defaultMode` 的哪些值在 project / local 文件无效？
+- `~/.claude.json` 与 settings.json 的分工是什么？MCP 的 local scope 存在哪？
+
+## 参考资料
+
+- [Claude Code MCP（Model Context Protocol）](https://code.claude.com/docs/en/mcp.md)
+- [Claude Code 设置（Settings）](https://code.claude.com/docs/en/settings.md)
+- [Claude Code 设置参考（Settings reference）](https://code.claude.com/docs/en/settings-reference.md)
+- [Claude Code 权限（Permissions）](https://code.claude.com/docs/en/permissions.md)

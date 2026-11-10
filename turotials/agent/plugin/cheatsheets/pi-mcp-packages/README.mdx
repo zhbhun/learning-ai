@@ -1,0 +1,305 @@
+import { Meta } from '@storybook/addon-docs/blocks';
+
+<Meta id="pi-mcp-packages" title="pi 客户端/pi MCP 与 Packages" name="Docs" />
+
+# pi MCP 与 Packages
+
+pi 刻意精简，外部能力有两条并列的接入通道。**MCP** 把外部服务器提供的工具接进会话：配置在独立的 `mcp.json`（不是 `settings.json` 的一部分），启动时后台连接，工具以 `mcp__<server>__<tool>` 进入工具面，默认经 codemode 暴露给脚本而非直接声明给模型。**Packages** 把 extensions、skills、prompts、themes 打成一个分发单元，用 `pi install` 从 npm、git 或本地路径装入 settings.json 的 `packages` 数组。两条通道共享同一个模式：声明来源 → pi 加载 → 会话内管理（`/mcp` 与 `pi list`）。
+
+边界：目录结构与 project trust 的配置细节属 [6.1](?path=/docs/pi-config-skills--docs)；扩展 API（含运行时注册 MCP 服务器的 `pi.registerMcpServer`）属 [6.2](?path=/docs/pi-extensions--docs)，本课只讲静态 `mcp.json` 与包分发；npm、git 等分发渠道的横向比较属 [7.3](?path=/docs/distribution-versioning--docs)。
+
+```mermaid
+flowchart LR
+  subgraph MCP["MCP：外部工具接入（mcp.json）"]
+    M1["~/.pi/agent/mcp.json（用户级）<br/>.pi/mcp.json（项目级，trust，同名覆盖）"] --> M2["启动后台连接<br/>stdio 子进程 / streamable HTTP"]
+    M2 --> M3["mcp__server__tool<br/>exposure 默认 codemode"]
+  end
+  subgraph PKG["Packages：资源分发（pi install）"]
+    P1["npm: · git: · URL · 本地路径"] --> P2["settings.json 的 packages 数组"]
+    P2 --> P3["extensions · skills ·<br/>prompts · themes 并入会话"]
+  end
+```
+
+mcp.json 条目字段（`command` 系与 `url` 系对照，公共字段两边通用）：
+
+| 字段 | stdio | streamable-http | 说明 |
+| --- | --- | --- | --- |
+| `command` | 必填 | — | 单个可执行文件，不是 shell 字符串 |
+| `args` | 可选 | — | 参数数组 |
+| `env` | 可选 | — | 环境变量；值支持 `${VAR}` 与 `!command` |
+| `cwd` | 可选 | — | 工作目录；相对路径相对会话目录解析，`~/` 指家目录 |
+| `url` | — | 必填 | Streamable HTTP 端点 |
+| `headers` | — | 可选 | 请求头；值支持 `${VAR}` 与 `!command`；带 `Authorization` 头时不再走 OAuth |
+| `oauth` | — | 可选 | OAuth 配置（`clientId`、`scope`、`callbackPort` 等，见"认证与 OAuth"） |
+| `type` | 可选 | 可选 | `stdio` / `http` / `streamable-http`；省略时按字段推断（`command` → stdio，`url` → streamable HTTP）；`sse` 被拒绝 |
+| `timeout` | 可选 | 可选 | 超时秒数，默认 60；进度通知会重置计时 |
+| `enabled` | 可选 | 可选 | 设 `false` 禁用该服务器（默认启用） |
+| `exposure` / `toolExposure` | 可选 | 可选 | 暴露方式，默认 `codemode`；见"工具命名与 exposure" |
+| `description` | 可选 | 可选 | 一句话描述；未设时连接后取服务器指令首行 |
+
+pi install 来源：
+
+| 来源 | 写法 | pi 的处理 |
+| --- | --- | --- |
+| npm | `pi install npm:@example/pi-tools@1.0.0` | 装进 pi 的 npm 目录；有新版本时重装，精确版本号（如 `@1.2.3`）不检查更新 |
+| git | `pi install git:github.com/example/pi-tools@v1` | 克隆并对齐所选 ref；tag 与 commit 固定 |
+| URL | `pi install https://github.com/example/pi-tools` | 视为 git 来源 |
+| 本地路径 | `pi install ./local-package` | 从解析后的路径直接加载，不复制、不安装依赖 |
+| 一次性试用 | `pi -e npm:@example/pi-tools` | 不写入 settings，缓存在 `~/.pi/agent/tmp/extensions/`，每次启动与 `/reload` 检查 |
+
+安装默认写入用户级 `~/.pi/agent/settings.json`；`--local` / `-l` 改写项目 `.pi/settings.json`（project trust 之后才读取）。
+
+## 快速上手
+
+最小闭环：接一台 MCP 服务器并验证连接，装一个包并验证声明。
+
+```bash
+# 接一台 stdio 服务器（默认写用户级 mcp.json）
+pi mcp add filesystem -- npx -y @modelcontextprotocol/server-filesystem .
+# 接一台 streamable HTTP 服务器，令牌从环境变量读
+pi mcp add docs --url https://example.com/mcp --bearer-token-env-var DOCS_TOKEN
+
+# 验证：连接所有启用的服务器，打印状态、工具数与错误
+pi mcp list
+
+# 装一个包（写用户级 settings.json 的 packages 数组）
+pi install npm:@example/pi-tools@1.0.0
+# 验证
+pi list
+```
+
+启动 `pi` 后输入 `/mcp`：能看到服务器的连接状态、工具数与 exposure，也可在这里登录 OAuth、改 exposure、启停服务器。手写配置可从本课目录的 `mcp.example.json` 起步——stdio、streamable-http 与禁用条目各一，与开场字段表对应。会话外改过 `mcp.json` 或 `settings.json` 后运行 `/reload`。
+
+## MCP 服务器配置
+
+MCP 服务器是 pi 进程外的工具来源：`mcp.json` 声明服务器，启动时后台连接所有启用的条目——stdio 条目拉起子进程，HTTP 条目直连端点。文件顶层只有一个 `mcpServers` 对象，键是服务器名，每个条目按字段形态二选一：`command` 系（stdio）或 `url` 系（streamable HTTP），公共字段见开场表。无效条目被报告并跳过，不影响其他服务器连接。
+
+### 配置文件与覆盖
+
+两级文件：
+
+- `~/.pi/agent/mcp.json`：用户级，全项目可用，无需 trust；
+- `.pi/mcp.json`：项目级，project trust 之后才读取。
+
+同名覆盖是两级合并的核心规则：**项目条目整条替换用户级同名条目**。项目里还有一类"部分条目"——不含 `command`、`url`、`type` 的条目只覆盖同名用户级服务器的 `enabled`、`exposure`、`toolExposure`，保留其余字段（含 `env`、`headers`、`auth`）：
+
+```json
+{
+  "mcpServers": {
+    "docs": { "enabled": false }
+  }
+}
+```
+
+这是"个人定义、项目开关"模式：用户级写完整条目，各项目只决定启停与暴露，不必复制密钥。
+
+`env` 与 `headers` 的值支持两种动态来源：`${VAR}` 读环境变量；`!command` 以命令输出作为值（命令须构成整个值）。密钥不要写字面值（红线细节见 [7.4](?path=/docs/security-permissions--docs)）。
+
+### 传输与重试
+
+stdio 条目的 `command` 是**单个可执行文件**，不是 shell 字符串——要 shell 逻辑时用 `npx` / `uvx` 这类包装器，参数进 `args`；`cwd` 相对路径相对会话目录解析，`~/` 指家目录。HTTP 条目走 Streamable HTTP 传输；**legacy SSE 传输不支持**，配置 `"sse"` 会被直接拒绝。仅支持 SSE 的服务器通常同时提供 streamable HTTP 端点（常见路径是 `/mcp` 而非 `/sse`），改用该端点接入。
+
+### 认证与 OAuth
+
+HTTP 服务器已在 `headers` 里带 `Authorization` 的不需要 OAuth；否则可配置 `oauth` 走完整授权码流程：
+
+- 凭据存 `~/.pi/agent/mcp-auth.json`，**按服务器名 + URL 绑定**（同 URL 不同名分开登录，同名同 URL 共享），令牌自动刷新，登出即删除；
+- 授权服务器经 RFC 9728 保护资源元数据发现，并校验发行者（RFC 8414）；发现不到时用 `authServerMetadataUrl` 指定（须 HTTPS，本地回环除外）；
+- 客户端注册默认用 pi.dev 的 Client ID Metadata Document 或动态注册，`clientRegistration` 可设 `auto` / `dcr` / `cimd`（`cimd` 不能与 `clientId` / `clientName` 同用）；也可自配 `clientId`、`clientSecret`、`callbackPort`、`callbackUrl`（仅限 localhost）、`scope`（空格分隔）、`clientName`；
+- 登录入口：`pi mcp login <server>` 或会话内 `/mcp login <server>`；SSH 等无法本机回调的场景可粘贴重定向 URL 完成登录。
+
+### CLI 与 /mcp
+
+`pi mcp` 命令族：
+
+| 命令 | 用途 |
+| --- | --- |
+| `pi mcp add <name> -- <command> [args...]` | 添加 stdio 服务器，`--` 之后是命令行 |
+| `pi mcp add <name> --url <url>` | 添加 HTTP 服务器；可配 `--bearer-token-env-var`、`--env`、`--oauth-client-registration` |
+| `pi mcp remove <name>` | 移除服务器 |
+| `pi mcp list` | 连接所有启用的服务器并打印状态、工具与错误；有无效条目或启用但未连上时退出码 1 |
+| `pi mcp login <server>` / `pi mcp logout` | OAuth 登录 / 登出 |
+
+`add` 默认写用户级配置，加 `--local` / `-l` 写项目级（示例：`pi mcp add -l tools --env API_KEY='${TOOLS_KEY}' -- uvx tools-mcp`）。shell 命令族不加载扩展，只看到文件配置的服务器——扩展运行时注册的服务器要进会话用 `/mcp` 看。
+
+会话内 `/mcp` 列出已配置服务器（状态、工具数、exposure、配置来源），需要关注的排前；选中后可查看工具与连接详情、重连、登录登出、改 exposure、启停。改动保存到定义该服务器的文件；受信任项目里选 "Enable/Disable in this project" 会写入项目级覆盖。直接式子命令：`/mcp login <server>`、`/mcp logout <server>`、`/mcp reconnect <server>`；连接错误完整显示，失败的 stdio 服务器附 stderr 尾部。会话外增删改过服务器后需 `/reload`。
+
+### 工具命名与 exposure
+
+工具以 `mcp__<server>__<tool>` 命名：工具名中非字母、数字、下划线的字符替换为 `_`，冲突时加哈希后缀。服务器名只允许字母、数字、`_`、`-`，仅 `-` 与 `_` 的差异视为同名（第二个被拒绝）。`mcp.json` 条目优先于扩展注册的同名服务器（运行时注册 API `pi.registerMcpServer` 见 [6.2](?path=/docs/pi-extensions--docs)）。
+
+`exposure` 决定工具怎么暴露给模型：
+
+| exposure | 行为 | 适用 |
+| --- | --- | --- |
+| `codemode`（默认） | 不声明给模型、也不列进 codemode 描述；可从 codemode 脚本用 `searchTools()` / `describeTool()` / `ALL_TOOLS` 调用 | 一般服务器，脚本组合调用 |
+| `deferred` | `tool_search` 加载到匹配后才在下次模型调用时声明 | 大型服务器 |
+| `direct` | 像内置工具一样直接声明给模型，也可从 codemode 调用；首个提示最多等 10 秒 | 小而常用的工具集 |
+| `hidden` | 已注册但不可达 | 应保持不可用的服务器或工具 |
+
+`codemode-deferred` 是 `codemode` 的别名。`toolExposure` 可按工具覆盖服务器级设置：精确工具名优先于模式，模式之间首个匹配生效，`*` 通配。
+
+相关开关：有相应 exposure 的服务器连接时，codemode 与 tool_search 自动激活；`"defaultTools": ["+codemode"]` 在无服务器时也保持 codemode；`"autoEnableCodemode": false` 阻止自动激活；`"extensions": ["-builtin:mcp"]` 整体关闭内置 MCP；`--no-mcp` 单次运行禁用；`--tools` 只有包含 `mcp__` 条目时才会移除 MCP 工具。
+
+### 从其他客户端迁移
+
+迁移没有专门的命令——把各家配置手工转换成 `mcpServers` 条目，改完用 `pi mcp list` 验证：
+
+| 来源 | 转换 |
+| --- | --- |
+| Claude Desktop / Code、Cursor | `mcpServers` 条目直接复制 |
+| VS Code | 顶层 `servers` 移入 `mcpServers`；`${input:...}` 换成 `${NAME}` |
+| Codex | TOML `[mcp_servers.<name>]`（`command` / `args` / `env` / `url`）转 JSON |
+| OpenCode | `"type": "local"` 转 stdio（拆开 `command` 数组）、`environment` 改名 `env`、`{env:NAME}` 换 `${NAME}`；`"type": "remote"` 转 URL 条目 |
+
+### 运行行为与日志
+
+| 行为 | 事实 |
+| --- | --- |
+| 启动连接 | 后台连接所有启用的服务器；无效条目报告并跳过 |
+| 重试与重连 | HTTP 网络错误与 408 / 429 / 5xx 重试两次；断连显示 disconnected，下次调用重连；工具调用不重试（服务器可能已执行），资源读取重试一次 |
+| 停止 stdio | 关 stdin → SIGTERM → 对进程组 SIGKILL（可停掉 npx / uvx 包装的进程） |
+| 日志 | `~/.pi/agent/mcp.log`，超 5 MB 轮转为 `mcp.log.1` |
+| 结果截断 | 超 20 KB 的文本结果中间截断并标注 `…N chars truncated…`，全文存临时文件；codemode 脚本拿到完整结果 |
+| 资源 | 内置 `list_mcp_resources` / `list_mcp_resource_templates` / `read_mcp_resource`；`ui://` 与 MCP Apps 资源被省略 |
+| 权限 | MCP 调用走工具管线，extension 的权限门生效；`pi.getAllTools()` 可读 `readOnlyHint` 等注解 |
+
+## Packages 安装与分发
+
+包就是一个普通目录或 npm 包，把 extensions、skills、prompts、themes 打成一个分发单元——适合跨项目复用一组资源，或需要经 npm / git 分发的场景。`pi install` 把包声明写进 settings.json 的 `packages` 数组；pi 在启动与 `/reload` 时解析声明，安装（npm / git）或直接加载（本地），把资源并入会话。画廊 `pi.dev/packages` 以 npm 关键词 `pi-package` 收录社区包（当前数千个）。
+
+定位：pi 未原生支持 agent-plugins.org 的 `plugin.json`，生态经 packages 对接——生态包把 `plugin.json` 作为可移植清单随包分发的现象（多清单策略并存）见 [7.1](?path=/docs/multi-client-portability--docs) 与 [7.3](?path=/docs/distribution-versioning--docs)，本课只装 pi 原生认识的包。
+
+### 包的结构与 manifest
+
+包是带约定的普通目录，四类资源各占一个约定位置：
+
+| 成员 | 约定位置 | 无 `pi` 键时的发现 |
+| --- | --- | --- |
+| 扩展 | `extensions/` | TypeScript / JavaScript 扩展文件 |
+| 技能 | `skills/` | 技能目录（各含 SKILL.md） |
+| 提示模板 | `prompts/` | Markdown 文件 |
+| 主题 | `themes/` | JSON 文件 |
+
+package.json 里可选的 `pi` 键显式声明资源路径（官方示例）：
+
+```json
+{
+  "name": "my-pi-package",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./src/extension.ts"],
+    "skills": ["./resources/skills"],
+    "prompts": ["./resources/prompts/*.md"],
+    "themes": ["./resources/themes/*.json"]
+  }
+}
+```
+
+路径相对包根，数组支持 glob 与排除；点前缀或符号链接的资源根需直接列出。画廊相关的附加键：`pi.image` / `pi.video` 提供画廊预览，`pi.changelogPath` 指定 changelog 位置（设 `""` 禁用；显示规则见"管理命令与生命周期"）。npm 包要被画廊发现，`keywords` 必须含 `pi-package`。
+
+### 安装与作用域
+
+安装来源见开场表。作用域两条线：
+
+- **个人安装**写 `~/.pi/agent/settings.json`，**项目安装**加 `--local` / `-l` 写 `.pi/settings.json`，project trust 之后才读取；
+- **试用**用 `pi -e npm:@example/pi-tools`：不落 settings，缓存在 `~/.pi/agent/tmp/extensions/`，每次启动与 `/reload` 检查。
+
+settings 里声明的对象形式可过滤包资源（官方示例）：
+
+```json
+{
+  "packages": [
+    {
+      "source": "npm:@example/pi-tools",
+      "extensions": ["extensions/*.ts", "!extensions/legacy.ts"],
+      "skills": [],
+      "prompts": ["prompts/review.md"]
+    }
+  ]
+}
+```
+
+过滤语义：省略属性 = 全部加载；`[]` = 不加载；`!pattern` 按 glob 排除；`+path` / `-path` 精确包含 / 排除。**过滤只收窄包 manifest 声明的资源，不会暴露包自己没声明的东西。**
+
+同名包可同时出现在个人与项目设置：项目条目默认**整条替换**个人条目；设 `autoload: false` 时项目条目变为对个人包的过滤增量。身份识别决定去重——npm 按包名、git 按不含 ref 的仓库 URL、本地按解析后的绝对路径，同一包不会因多路径声明而重复加载。
+
+### 管理命令与生命周期
+
+| 命令 | 用途 |
+| --- | --- |
+| `pi list` | 列出已配置的包 |
+| `pi remove <source>` | 移除一个包 |
+| `pi update --extensions` | 对账（reconcile）包安装 |
+| `pi config` | 启停已发现的资源与内置扩展（Tab 切换作用域，`--local` 用项目作用域） |
+
+生命周期规则：
+
+- **失败容忍**：启动时安装失败（如 registry 不可达）只警告并跳过该包资源，pi 继续运行，下次启动或 `/reload` 重试；`pi install` 与 `pi update --extensions` 本身仍报错并以非零退出码结束；
+- **缓存更新**：npm 包有新版本时重装（精确版本号不检查）；git 包重置到远程分支 / ref，已在该 commit 则不 fetch；检查失败或离线时用缓存副本；
+- **版本固定**：带版本的 npm spec、git tag、commit 都是固定；更新不会移动已配置的 ref；
+- **changelog 显示**：默认读包根 `CHANGELOG.md`（`pi.changelogPath` 可改），仅在包加载了至少一个扩展时显示；首次见到的包只记录版本不显示；与 package.json 的 `version` 比对（git 包需该字段递增才显示）；默认折叠为每包一行；`/changelog` 不显示包 changelog。
+
+### 依赖与模块隔离
+
+- 扩展 import 的运行时依赖放 `dependencies`；
+- 宿主提供的包——`@earendil-works/pi-ai`、`@earendil-works/pi-agent-core`、`@earendil-works/pi-coding-agent`、`@earendil-works/pi-tui`、`typebox`——放 `peerDependencies` 且范围用 `"*"`，不要打包，也不要放进 `dependencies`：否则会出现重复的类与注册表，pi 发出扩展警告；
+- 已安装的包以**独立模块根**加载：不要依赖跨包共享同一依赖实例，也不要解析未声明的依赖；
+- 本地包不被安装或修改，依赖树由包作者自己负责。
+
+## 最佳实践
+
+- **密钥用 `${VAR}` 或 `!command`，不写字面值。** `env` 与 `headers` 的值都支持；`mcp.json` 与 `settings.json` 都可能进版本库或被共享，`"Authorization": "Bearer ${DOCS_TOKEN}"` 这种写法把秘密留在环境里（密钥红线见 [7.4](?path=/docs/security-permissions--docs)）。
+- **个人定义、项目开关。** 完整条目（含 `env`、`headers`）放用户级，项目放同名部分条目只覆盖 `enabled` / `exposure` / `toolExposure`——同一台服务器各项目独立启停，密钥不必复制。
+- **exposure 按工具集大小选。** 小而常用的工具集用 `direct`，大型服务器用 `deferred`（靠 tool_search 按需加载），要脚本编排保持默认 `codemode`，确要下线的用 `hidden`；改暴露随时可在 `/mcp` 里做。
+- **包声明想清楚作用域与固定。** 个人默认直接 `pi install`，团队共享用 `--local` 写项目并提交进库（成员 trust 一次）；要可复现就固定版本——npm 精确版本号、git tag / commit，浮动 tag 会随更新走。
+- **写包：宿主包放 `peerDependencies`。** `@earendil-works/pi-coding-agent` 等宿主提供的包用 `"*"` 范围声明 peerDependencies，不打包、不进 `dependencies`，避免重复类与注册表警告。
+
+## 常见问题
+
+- `pi mcp list` 退出码 1，或会话里服务器显示 disconnected
+  进会话用 `/mcp` 看完整连接错误（失败的 stdio 服务器附 stderr 尾部）；日志在 `~/.pi/agent/mcp.log`（超 5 MB 轮转）。HTTP 网络错误与 408 / 429 / 5xx 会自动重试两次，断连在下一次调用时重连。
+- 项目里的 `.pi/mcp.json` 或项目安装的包没生效
+  项目级 MCP 配置与包声明都在 project trust 之后才读取；`defaultProjectTrust` 为 `never` 时静默跳过（trust 配置见 [6.1](?path=/docs/pi-config-skills--docs)）。
+- 仅支持 SSE 的服务器接不进来
+  pi 不支持 legacy SSE 传输，`"sse"` 配置直接被拒绝；这类服务器通常另有 streamable HTTP 端点，改用它（常见路径 `/mcp` 而非 `/sse`）。
+- 模型"看不见"MCP 工具
+  默认 exposure 是 `codemode`：工具不声明给模型，要从 codemode 脚本经 `searchTools()` 调用，或把 exposure 改成 `direct`；确认没有 `--no-mcp` 或 `autoEnableCodemode: false` 之类的开关挡着。
+- 包的资源没有全部加载
+  settings 里对象形式的过滤只收窄包 manifest 声明的资源，不会新增；同名项目条目默认整条替换个人条目（要叠加过滤设 `autoload: false`）；身份识别按 npm 包名 / git 仓库 URL / 本地绝对路径去重，同一包只加载一份。
+- 启动时报包安装失败，但 pi 照常能用
+  启动期安装失败（如 registry 不可达）只警告并跳过该包的资源，下次启动或 `/reload` 重试；`pi install` / `pi update --extensions` 本身仍以非零退出码报错。
+- 改了 `mcp.json` 或包声明没生效
+  pi 只在启动与 `/reload` 时读取配置；会话内 `/mcp` 的改动会保存到定义该服务器的文件，会话外改的文件要 `/reload` 才生效。
+
+## 总结回顾
+
+摘要：
+
+pi 的外部能力有两条并列通道。MCP 侧：`mcp.json`（用户级 `~/.pi/agent/mcp.json`，项目级 `.pi/mcp.json` 需 trust）以 `mcpServers` 声明服务器，stdio 条目给 `command` / `args` / `env` / `cwd`，HTTP 条目给 `url` / `headers` / `oauth`，公共字段有 `type`（省略时按字段推断，`sse` 被拒绝）、`timeout`（默认 60 秒）、`enabled`、`exposure`、`description`；项目同名条目整条替换用户级，无 `command` / `url` / `type` 的部分条目只覆盖 `enabled` / `exposure` / `toolExposure`。CLI 命令族 `pi mcp add` / `remove` / `list` / `login` / `logout`（`-l` 写项目级），会话内 `/mcp` 管连接、OAuth、exposure 与启停；工具命名 `mcp__<server>__<tool>`，exposure 默认 `codemode`（脚本调用、不声明给模型），另有 `deferred` / `direct` / `hidden`，`toolExposure` 按工具覆盖；外部配置（Claude、VS Code、Codex、OpenCode）手工转换后用 `pi mcp list` 验证。Packages 侧：包是普通目录或 npm 包，按 `extensions/` / `skills/` / `prompts/` / `themes/` 约定放资源，package.json 的可选 `pi` 键显式声明（支持 glob 与排除），npm 关键词 `pi-package` 进 `pi.dev/packages` 画廊；`pi install` 支持 `npm:` / `git:` / URL / 本地路径（`-e` 试用不落盘），默认写用户级 settings、`--local` 写项目级；对象形式可过滤资源（只收窄不新增），项目条目默认替换个人条目（`autoload: false` 时为过滤增量），身份按 npm 包名 / git URL / 本地绝对路径去重；`pi list` / `pi remove` / `pi update --extensions` / `pi config` 管生命周期，启动安装失败仅警告跳过、下次重试，npm 精确版本与 git tag / commit 固定；写包时宿主包放 `peerDependencies` 且 `"*"`，已装包独立模块根加载。
+
+一句话：
+
+> MCP 与 packages 是 pi 补齐外部能力的两条并列通道——前者把外部工具接进工具面（默认 codemode 暴露），后者把 extensions / skills / prompts / themes 打包分发；都是"声明来源、pi 加载、会话内管理"。
+
+知识要点：
+
+- MCP 配置文件有哪两级？同名覆盖与部分条目覆盖分别是什么规则？
+- stdio 与 streamable-http 条目各要哪些字段？哪些公共字段两边通用？SSE 支持吗？
+- OAuth 凭据存在哪、按什么绑定？客户端注册有哪几种方式？
+- `pi mcp` 命令族有哪些？`/mcp` 能做什么？改动写到哪里、何时需要 `/reload`？
+- MCP 工具怎么命名？exposure 四个取值各是什么行为？`toolExposure` 怎么覆盖？
+- 从 Claude、VS Code、Codex、OpenCode 迁移各要转换什么？
+- 包是什么？约定目录与 `pi` manifest 键各管什么？画廊靠什么收录？
+- `pi install` 有哪几种来源？各写入哪里？`-e` 试用与 `--local` 有何不同？
+- 同包在个人与项目设置的覆盖规则是什么？`autoload: false` 改变什么？
+- 包的生命周期命令有哪些？安装失败、缓存更新、版本固定各是什么行为？
+- 写包时依赖怎么声明？模块隔离意味着什么？
+
+## 参考资料
+
+- [MCP — pi 官方文档](https://pi.dev/docs/latest/mcp)
+- [Packages — pi 官方文档](https://pi.dev/docs/latest/packages)
+- [MCP — pi coding-agent 文档（仓库原文）](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md)
+- [Packages — pi coding-agent 文档（仓库原文）](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md)
+- [pi.dev/packages — 包画廊](https://pi.dev/packages)
