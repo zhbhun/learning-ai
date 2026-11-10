@@ -1,2 +1,3 @@
 - https://flipbook.page/
 - https://github.com/lightpanda-io/browser - Lightpanda: the headless browser designed for AI and automation
+- [hyperbrowser](https://www.hyperbrowser.ai) - Automate websites, run code in isolated environments, and extract web data with APIs and SDKs.
