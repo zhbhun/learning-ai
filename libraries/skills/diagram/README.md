@@ -7,3 +7,4 @@
 - [excalidraw-diagram-generator](https://github.com/github/awesome-copilot/blob/main/skills/excalidraw-diagram-generator/SKILL.md)
 - [drawio](https://github.com/github/awesome-copilot/blob/main/skills/drawio/SKILL.md)
 - [draw-io-diagram-generator](https://github.com/github/awesome-copilot/blob/main/skills/draw-io-diagram-generator/SKILL.md)
+- [architecture-diagram-generator](https://github.com/Cocoon-AI/architecture-diagram-generator) - Generate beautiful dark-themed system architecture diagrams as standalone HTML/SVG files. Works as a Claude AI skill.
