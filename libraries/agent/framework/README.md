@@ -7,3 +7,4 @@
 - [voltagent](https://github.com/VoltAgent/voltagent) - AI Agent Engineering Platform built on an Open Source TypeScript AI Agent Framework
 - [agent-native](https://github.com/BuilderIO/agent-native) - A framework for building agent-native applications.
 - [AI SDK](https://ai-sdk.dev) - The AI SDK is the TypeScript toolkit designed to help developers build AI-powered applications and agents with React, Next.js, Vue, Svelte, Node.js, and more.
+- [mini-swe-agent](https://github.com/swe-agent/mini-swe-agent) - The 100 line AI agent that solves GitHub issues or helps you in your command line. Radically simple, no huge configs, no giant monorepo—but scores >74% on SWE-bench verified!
