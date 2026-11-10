@@ -12,6 +12,9 @@
 ---
 
 - [anthropics-skills](https://github.com/anthropics/skills) - Public repository for Agent Skills
+
+  https://github.com/anthropics/claude-plugins-official
+
 - [mattpocock](https://github.com/mattpocock/skills)
 - [gstack](https://github.com/garrytan/gstack) - Use Garry Tan's exact Claude Code setup: 23 opinionated tools that serve as CEO, Designer, Eng Manager, Release Manager, Doc Engineer, and QA
 - [agency-agents](https://github.com/msitarzewski/agency-agents) - A complete AI agency at your fingertips - From frontend wizards to Reddit community ninjas, from whimsy injectors to reality checkers. Each agent is a specialized expert with personality, processes, and proven deliverables.
