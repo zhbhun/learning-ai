@@ -1,0 +1,62 @@
+{
+ "note": "Credits for the photographs in this folder: photos.mjs credits prints the footer block for the ones the pages use.",
+ "photos": [
+  {
+   "file": "photo-f124511880-1280.jpg",
+   "files": [
+    "photo-f124511880-500.jpg",
+    "photo-f124511880-960.jpg",
+    "photo-f124511880-1280.jpg"
+   ],
+   "id": "f124511880",
+   "alt": "Bicycle parked on a sidewalk, Quebec City",
+   "by": "Wilfredor",
+   "licence": "CC0",
+   "licenceUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+   "page": "https://commons.wikimedia.org/wiki/File:Bicycle_parked_on_a_sidewalk,_Quebec_City.jpg",
+   "source": "Wikimedia Commons"
+  },
+  {
+   "file": "photo-f63379587-960.jpg",
+   "files": [
+    "photo-f63379587-500.jpg",
+    "photo-f63379587-960.jpg"
+   ],
+   "id": "f63379587",
+   "alt": "Bicycle at a blue door, Quebec City",
+   "by": "Wilfredor",
+   "licence": "CC BY-SA 4.0",
+   "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+   "page": "https://commons.wikimedia.org/wiki/File:Bicycle_at_a_blue_door,_Quebec_City.jpg",
+   "source": "Wikimedia Commons"
+  },
+  {
+   "file": "photo-f36801753.jpg",
+   "files": [
+    "photo-f36801753-500.jpg",
+    "photo-f36801753-960.jpg",
+    "photo-f36801753.jpg"
+   ],
+   "id": "f36801753",
+   "alt": "Urban bicycle 38",
+   "by": "João Pimentel Ferreira",
+   "licence": "CC BY-SA 4.0",
+   "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+   "page": "https://commons.wikimedia.org/wiki/File:Urban_bicycle_38.JPG",
+   "source": "Wikimedia Commons"
+  },
+  {
+   "file": "photo-f40928775-500.jpg",
+   "files": [
+    "photo-f40928775-500.jpg"
+   ],
+   "id": "f40928775",
+   "alt": "Bicycle street Voorschoten",
+   "by": "Steven Lek",
+   "licence": "CC BY-SA 4.0",
+   "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+   "page": "https://commons.wikimedia.org/wiki/File:Bicycle_street_Voorschoten.JPG",
+   "source": "Wikimedia Commons"
+  }
+ ]
+}

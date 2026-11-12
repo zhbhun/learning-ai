@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software" data-radius="sharp" data-buttons="solid" data-motion>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="page-type" content="software"><meta name="site-kind" content="software">
+  <meta name="theme-color" content="#161c1a">
+  <title>Patchwise — 面向小团队的 AI 代码审查</title>
+  <meta name="description" content="Patchwise 帮助小型开发团队理解代码变更、发现潜在缺陷并整理审查建议。">
+  <meta property="og:title" content="Patchwise — 面向小团队的 AI 代码审查"><meta property="og:description" content="在合并前看清代码变更与潜在问题。"><meta property="og:type" content="website">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/motion/motion.css"><link rel="stylesheet" href="assets/moments/liquid-type/moment.css"><link rel="stylesheet" href="style.css">
+  <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+</head>
+<body>
+<!-- software; green-black-bone, Outfit + DM Mono; triptych-inspired product UI; nav-centre, footer-dark, close-word, surface-pairs, solid, ring; liquid-type -->
+<a class="skip-link" href="#main">跳到主要内容</a>
+<header class="site-header nav"><div class="wrap header-inner">
+  <a class="brand" href="#top" aria-label="Patchwise 首页"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>patchwise</span></a>
+  <nav class="nav-links" aria-label="主导航"><a href="#features">产品功能</a><a href="#workflow">工作流程</a><a href="#trial">申请试用</a></nav>
+  <a class="button button-small header-cta" href="#trial">申请试用 <span aria-hidden="true">↗</span></a>
+  <button class="menu-toggle" aria-expanded="false" aria-controls="mobile-menu" aria-label="打开导航菜单"><span></span><span></span></button>
+</div><nav class="mobile-menu" id="mobile-menu" aria-label="移动导航" hidden><a href="#features">产品功能</a><a href="#workflow">工作流程</a><a href="#trial">申请试用</a></nav></header>
+<main id="main">
+<section class="hero" id="top" data-enter><div class="wrap hero-grid">
+  <div class="hero-copy"><p class="eyebrow"><span class="status-dot"></span> 为合并前的每一次检查而设计</p><h1>小团队的<br><em>AI 代码审查</em></h1><p class="hero-lead">从变更到建议，Patchwise 帮助开发者理解代码、发现潜在缺陷，让每次审查都有清晰的起点。</p><div class="hero-actions"><a class="button" href="#trial">申请试用 <span aria-hidden="true">↗</span></a><a class="text-link" href="#features">查看产品功能 <span aria-hidden="true">↓</span></a></div><div class="hero-foot"><span class="mini-mark">✳</span><span>为开发者和技术负责人设计</span></div></div>
+  <div class="hero-visual" aria-label="Patchwise 代码审查界面演示">
+    <div class="visual-orbit orbit-one"></div><div class="visual-orbit orbit-two"></div>
+    <div class="app-frame"><div class="app-top"><div class="window-dots"><i></i><i></i><i></i></div><span>patchwise / review</span><span class="app-top-right">● &nbsp; 审查中</span></div>
+      <div class="app-head"><div><span class="app-kicker">PULL REQUEST &nbsp; / &nbsp; #128</span><div class="app-title">处理用户会话过期</div></div><span class="app-badge">待审查</span></div>
+      <div class="app-tabs"><span class="active">代码变更</span><span>审查建议 <b>1</b></span></div>
+      <div class="code-title"><span>⌄ &nbsp; src/session.ts</span><span><strong>+ 4</strong> &nbsp; <em>− 2</em></span></div>
+      <div class="code-block" aria-label="会话代码变更"><div><span>18</span><code>async function getSession(id) {</code></div><div class="removed"><span>19</span><code>− &nbsp;return cache.get(id)</code></div><div class="added"><span>19</span><code>+ &nbsp;const session = await cache.get(id)</code></div><div class="added"><span>20</span><code>+ &nbsp;return session.user</code></div><div><span>21</span><code>}</code></div></div>
+      <div class="review-note"><div class="note-icon">✳</div><div><div class="note-title">潜在空值访问 <span>需要关注</span></div><p>缓存未命中时，<code>session</code> 可能为空。建议在访问 <code>user</code> 前进行检查。</p><button type="button" class="note-action" id="review-action">标记为已查看 <span aria-hidden="true">↗</span></button></div></div>
+    </div>
+  </div>
+</div></section>
+<section class="features section" id="features"><div class="wrap"><div class="section-heading"><div><p class="eyebrow">01 / 产品功能</p><h2>把注意力放在<br><span>值得讨论的变更上。</span></h2></div><p>从理解改动到提出建议，审查所需的信息集中在一处。</p></div>
+  <div class="feature-grid"><article class="feature feature-large"><div class="feature-copy"><span class="feature-number">01</span><h3>解释代码变更</h3><p>先了解改动的意图和影响范围，再进入具体代码。</p></div><div class="summary-ui" aria-hidden="true"><div class="summary-head"><span>✳</span> 变更摘要 <span>↗</span></div><p>本次变更调整了会话读取逻辑，并增加了对用户信息的访问。</p><div class="summary-line"><i></i><span>涉及文件</span><b>src/session.ts</b></div><div class="summary-line"><i></i><span>关注范围</span><b>会话读取</b></div></div></article>
+  <article class="feature"><div class="feature-copy"><span class="feature-number">02</span><h3>发现潜在缺陷</h3><p>指出可能遗漏的边界条件，并给出相关代码位置。</p></div><div class="risk-visual" aria-hidden="true"><div class="risk-row"><span>19</span><code>const session = await cache.get(id)</code></div><div class="risk-row risk-highlight"><span>20</span><code>return session.user</code><b>!</b></div><div class="risk-label">↳ &nbsp; 检查空值</div></div></article>
+  <article class="feature"><div class="feature-copy"><span class="feature-number">03</span><h3>生成审查建议</h3><p>把发现的问题整理成可讨论的建议，最终判断留给团队。</p></div><div class="suggestion-visual" aria-hidden="true"><span>✳</span><div><strong>建议</strong><p>在访问用户信息前，先处理会话不存在的情况。</p><div class="suggestion-rule"></div><small>基于本次代码变更</small></div></div></article></div>
+</div></section>
+<section class="workflow section" id="workflow"><div class="wrap workflow-grid"><div class="workflow-intro"><p class="eyebrow">02 / 工作流程</p><h2>从提交变更<br><span>到团队决策。</span></h2><p>Patchwise 为审查提供上下文和建议，开发者始终掌握最终决定。</p><a class="text-link" href="#trial">申请试用 <span aria-hidden="true">↗</span></a></div><div class="steps"><article class="step"><span class="step-no">01</span><div><h3>提交代码变更</h3><p>将需要审查的代码变更交给 Patchwise。</p></div><span class="step-symbol">↗</span></article><article class="step"><span class="step-no">02</span><div><h3>查看分析结果</h3><p>阅读变更摘要、潜在问题和对应的代码位置。</p></div><span class="step-symbol">✳</span></article><article class="step"><span class="step-no">03</span><div><h3>讨论并决定</h3><p>结合项目上下文，选择需要采纳的审查建议。</p></div><span class="step-symbol">✓</span></article></div></div></section>
+<section class="trial section" id="trial"><div class="wrap trial-grid"><div class="trial-copy"><p class="eyebrow">03 / 申请试用</p><h2 data-moment="liquid-type" class="mo-lt__type">让下一次<br>审查更清晰。</h2><p>留下团队信息，体验申请试用的流程。</p><div class="demo-note"><span>ⓘ</span> 这是本地演示表单，不会发送或保存信息。</div></div><form class="trial-form" id="trial-form"><div class="form-heading"><span>试用申请</span><span>演示表单</span></div><label for="name">称呼</label><input id="name" name="name" type="text" autocomplete="name" required placeholder="如何称呼你"><label for="email">工作邮箱</label><input id="email" name="email" type="email" autocomplete="email" required placeholder="name@company.com"><label for="team">团队规模</label><select id="team" name="team" required><option value="">请选择团队规模</option><option>1–5 人</option><option>6–15 人</option><option>16 人以上</option></select><button class="button form-button" type="submit">体验申请流程 <span aria-hidden="true">↗</span></button><p class="form-result" id="form-result" role="status" aria-live="polite"></p></form></div></section>
+</main>
+<footer class="site-footer closing"><div class="wrap footer-inner"><a class="brand" href="#top"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>patchwise</span></a><p>为更清晰的代码审查而设计。</p><div class="footer-links"><a href="#features">产品功能</a><a href="#workflow">工作流程</a><a href="#trial">申请试用</a></div><small>© 2026 Patchwise · 产品概念演示</small></div></footer>
+<script type="module" src="assets/moments/moments.js"></script><script src="script.js"></script>
+</body></html>

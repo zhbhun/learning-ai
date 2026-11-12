@@ -1,0 +1,12 @@
+# macOS
+.DS_Store
+
+# taste-skill 运行时缓存与浏览器检查产物
+.taste-skill/
+
+# 浏览器验证截图（可重新生成）
+shots/
+
+# 依赖与日志
+node_modules/
+*.log
