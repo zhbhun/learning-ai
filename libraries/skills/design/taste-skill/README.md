@@ -25,6 +25,31 @@ npx skills add https://github.com/Leonxlnx/taste-skill --skill "design-taste-fro
 3. **构建页面**：使用设计系统、照片、图标、产品 UI 片段和动效；技术类网站还可使用着色器和复杂视觉场景。
 4. **浏览器验证**：在不同屏幕尺寸下检查布局、图片、文案、性能和交互，并修复检查发现的问题。
 
+### 文件结构
+
+以下是安装后的技能目录，省略了各素材目录中的具体文件：
+
+```text
+design-taste-frontend/
+├── SKILL.md           # 技能入口：适用范围、设计规则和工作流程
+├── assets/            # 页面模板、设计系统和可复用素材
+│   ├── layout/        # 首屏布局及布局检查
+│   ├── photos/        # 照片素材及其信息
+│   ├── icons/         # 图标素材
+│   ├── ui/            # 产品界面片段
+│   ├── components/    # 可复用的视觉组件
+│   ├── diagrams/      # 图表和示意图
+│   ├── backgrounds/   # 背景样式
+│   ├── effects/       # 着色器等视觉效果
+│   ├── motion/        # 通用交互动效
+│   ├── moments/       # 页面中的特色动效
+│   ├── objects/       # 产品渲染和视觉对象
+│   └── scenes/        # 滚动等视觉场景
+├── library/           # 配色和字体组合数据
+├── references/        # 排版、文案、动效等详细设计规范
+└── scripts/           # 素材选择、文案检查、截图及浏览器验证脚本
+```
+
 ## 用法
 
 在已安装技能的项目中打开 Codex，直接描述任务并指定技能，例如：
