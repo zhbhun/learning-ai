@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f3">
+  <title>一刻清单 · 任务</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="任务导航">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5 9.5 17 19 7"/></svg></span><span>一刻清单</span></div>
+      <div class="nav-caption">任务视图</div>
+      <nav class="views" aria-label="任务视图">
+        <button class="view active" data-view="all" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h16"/></svg><span>全部</span><span class="nav-count" id="count-all">0</span></button>
+        <button class="view" data-view="open"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7.5v4.8l3 1.8"/></svg><span>未完成</span><span class="nav-count" id="count-open">0</span></button>
+        <button class="view" data-view="done"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="m8.5 12 2.3 2.3 4.8-4.8"/></svg><span>已完成</span><span class="nav-count" id="count-done">0</span></button>
+      </nav>
+      <div class="sidebar-footer"><span class="footer-dot"></span>为每件事留一点空间</div>
+    </aside>
+    <main class="workspace">
+      <header class="topbar">
+        <div class="topbar-title"><span class="topbar-label">我的清单</span><span class="topbar-divider">/</span><span id="breadcrumb">全部</span></div>
+        <div class="summary" id="summary">共 0 项 · 已完成 0 项</div>
+      </header>
+      <div class="mobile-head"><div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5 9.5 17 19 7"/></svg></span><span>一刻清单</span></div><span id="mobile-summary">共 0 项 · 已完成 0 项</span></div>
+      <nav class="mobile-views" aria-label="任务视图">
+        <button class="mobile-view active" data-view="all" aria-current="page">全部 <span id="mobile-count-all">0</span></button>
+        <button class="mobile-view" data-view="open">未完成 <span id="mobile-count-open">0</span></button>
+        <button class="mobile-view" data-view="done">已完成 <span id="mobile-count-done">0</span></button>
+      </nav>
+      <section class="task-area" aria-labelledby="view-title">
+        <div class="workspace-heading"><div><div class="heading-line"><h1 id="view-title">全部</h1><span class="heading-count" id="view-count">0</span></div><p id="view-description">所有任务都在这里</p></div>
+          <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m16 16 4 4"/></svg><span class="sr-only">搜索任务</span><input id="search" type="search" placeholder="搜索任务" autocomplete="off"></label>
+        </div>
+        <button class="add-task" id="add-task"><span class="add-icon" aria-hidden="true">+</span><span>添加任务</span><span class="add-hint">新建一项任务</span></button>
+        <div class="list-header"><span>任务</span><span id="list-count">0 项</span></div>
+        <ul class="task-list" id="task-list" aria-label="任务列表"></ul>
+        <div class="empty-state" id="empty-state" hidden><div class="empty-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M8 9h16v17H8zM12 6h8v5h-8zM12 17h8M12 21h5"/></svg></div><h2 id="empty-title"></h2><p id="empty-description"></p></div>
+      </section>
+    </main>
+  </div>
+  <dialog id="task-dialog" aria-labelledby="dialog-title">
+    <form id="task-form">
+      <div class="dialog-heading"><div><p class="dialog-kicker">任务详情</p><h2 id="dialog-title">添加任务</h2></div><button type="button" class="icon-button close-button" id="close-dialog" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+      <label class="field" for="task-name"><span>任务名称 <span class="required">*</span></span><input id="task-name" name="name" maxlength="200" required placeholder="需要做什么？" autocomplete="off"></label>
+      <div class="form-row"><label class="field" for="task-priority"><span>优先级</span><select id="task-priority" name="priority"><option value="none">无优先级</option><option value="high">高优先级</option><option value="medium">中优先级</option><option value="low">低优先级</option></select></label><label class="field" for="task-date"><span>截止日期 <span class="optional">（可选）</span></span><input id="task-date" name="date" type="date"></label></div>
+      <div class="dialog-actions"><button type="button" class="button secondary" id="cancel-dialog">取消</button><button type="submit" class="button primary" id="save-task">添加任务</button></div>
+    </form>
+  </dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description"><div class="confirm-content"><div class="dialog-heading"><div><p class="dialog-kicker">删除任务</p><h2 id="delete-title">确定删除这项任务？</h2></div><button type="button" class="icon-button" id="close-delete" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><p id="delete-description">删除后将无法恢复。</p><div class="dialog-actions"><button type="button" class="button secondary" id="cancel-delete">取消</button><button type="button" class="button danger" id="confirm-delete">删除任务</button></div></div></dialog>
+  <div id="announcement" class="sr-only" role="status" aria-live="polite"></div>
+</body>
+</html>

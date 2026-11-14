@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f5f1">
+  <title>馆务概览 · 阅里</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="script.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳至主要内容</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand" aria-label="阅里，社区图书馆运营"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 30 30"><path d="M5 7.5c4-1 7-.3 10 2v14c-3-2.3-6-3-10-2V7.5Zm20 0c-4-1-7-.3-10 2v14c3-2.3 6-3 10-2V7.5Z"/></svg></span><span>阅里 <small>LIBRARY OPERATIONS</small></span></div>
+      <div class="topbar-right"><span class="demo-dot"></span> 演示工作区 <span class="topbar-divider"></span> 社区图书馆 <span class="topbar-count">3 馆</span></div>
+    </div>
+  </header>
+  <main id="main" class="workspace">
+    <div class="page-heading"><div><div class="eyebrow">运营工作台 <span>/</span> 数据概览</div><h1>馆务概览</h1><p>掌握各分馆的借阅动态与待处理事项</p></div><div class="as-of"><span class="as-of-dot"></span> 数据截至 2026.11.14 <span class="demo-label">模拟数据</span></div></div>
+    <section class="filters" aria-label="数据筛选">
+      <div class="filter-group"><span class="filter-label">时间范围</span><div class="segmented" role="group" aria-label="时间范围"><button type="button" data-days="7" aria-pressed="true">近 7 天</button><button type="button" data-days="30" aria-pressed="false">近 30 天</button></div></div>
+      <div class="filter-group branch-filter"><label class="filter-label" for="branch">选择分馆</label><div class="select-wrap"><select id="branch"><option value="all">全部分馆</option><option value="central">中心馆</option><option value="riverside">滨河馆</option><option value="garden">花园馆</option></select></div></div>
+      <div class="filter-period"><span>统计区间</span><strong id="period"></strong></div>
+    </section>
+    <section class="metrics" aria-label="核心指标">
+      <article class="metric"><div class="metric-top"><span>借阅次数</span><span class="metric-icon" aria-hidden="true">↗</span></div><div class="metric-number"><strong id="loans">—</strong><span>次</span></div><p>所选时间内的借出记录</p></article>
+      <article class="metric"><div class="metric-top"><span>归还次数</span><span class="metric-icon icon-blue" aria-hidden="true">↙</span></div><div class="metric-number"><strong id="returns">—</strong><span>次</span></div><p>所选时间内的归还记录</p></article>
+      <article class="metric overdue"><div class="metric-top"><span>逾期未还</span><span class="metric-icon icon-amber" aria-hidden="true">!</span></div><div class="metric-number"><strong id="overdue">—</strong><span>本</span></div><p>截至 11 月 14 日的逾期存量</p></article>
+    </section>
+    <section class="panel trend-panel" aria-labelledby="trend-title">
+      <div class="panel-heading"><div><div class="section-kicker">CIRCULATION OVERVIEW <span> / 01</span></div><h2 id="trend-title">借阅趋势</h2><p id="trend-subtitle">每日借阅次数</p></div><div class="chart-legend"><span class="legend-line"></span> 借阅次数 <span class="legend-unit">单位：次</span></div></div>
+      <div class="chart-layout"><div class="chart-main"><div id="chart" class="chart" role="img" aria-label="借阅趋势图"></div><div id="chart-caption" class="chart-caption"></div></div><aside class="trend-insight"><span class="insight-label">区间观察</span><div class="insight-number" id="daily-average">— <small>次 / 天</small></div><p>日均借阅</p><div class="insight-rule"></div><div class="insight-detail"><span>借阅高峰</span><strong id="peak-date">—</strong><span id="peak-value">—</span></div></aside></div>
+      <details class="chart-details"><summary>查看每日数据表 <span aria-hidden="true">＋</span></summary><div class="daily-table-wrap"><table><caption>所选范围每日借阅次数</caption><thead><tr><th scope="col">日期</th><th scope="col">借阅次数</th></tr></thead><tbody id="daily-rows"></tbody></table></div></details>
+    </section>
+    <div class="lower-grid">
+      <section class="panel branches-panel" aria-labelledby="branches-title"><div class="panel-heading lower-heading"><div><div class="section-kicker">BRANCH PERFORMANCE <span> / 02</span></div><h2 id="branches-title">分馆明细</h2><p>比较所选范围内各馆的流通情况</p></div><div class="sort-control"><label for="sort">借阅次数</label><div class="select-wrap"><select id="sort"><option value="desc">从高到低</option><option value="asc">从低到高</option></select></div></div></div><div class="table-wrap"><table class="branch-table"><thead><tr><th scope="col">分馆</th><th scope="col">借阅 <span>次</span></th><th scope="col">归还 <span>次</span></th><th scope="col">逾期未还 <span>本</span></th><th scope="col">借阅占比</th></tr></thead><tbody id="branch-rows"></tbody></table></div><p class="table-note">逾期未还为 11 月 14 日存量，不随时间范围变化。</p></section>
+      <section class="panel tasks-panel" aria-labelledby="tasks-title"><div class="panel-heading lower-heading"><div><div class="section-kicker">NEEDS ATTENTION <span> / 03</span></div><h2 id="tasks-title">待处理事项 <span id="task-count" class="count-badge">0</span></h2><p>按所选分馆显示的模拟事项</p></div><span class="task-status"><i></i> 待跟进</span></div><div id="tasks" class="task-list"></div></section>
+    </div>
+    <footer><span>阅里 · 社区图书馆运营工作台</span><span>本页面所有数据均为虚构示例</span></footer>
+  </main>
+</body>
+</html>
