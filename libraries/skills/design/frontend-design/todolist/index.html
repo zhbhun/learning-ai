@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#e9eff2">
+  <title>有序 — 给生活留一点余地</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="./" aria-label="有序，返回首页"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>有序<small>YOUR DAY, IN ORDER</small></span></a>
+      <div class="sidebar-main">
+        <p class="side-label">你的任务空间</p>
+        <div class="side-active"><span class="side-icon" aria-hidden="true">☷</span> 我的清单 <span class="side-count" data-total>0</span></div>
+        <div class="side-note"><span class="sparkle" aria-hidden="true">✳</span><p>一件一件来，<br>就很好。</p><span>把想做的事放在这里，<br>给头脑留一点空间。</span></div>
+      </div>
+      <p class="side-footer"><span></span> 为每一个平常日子</p>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar"><span>我的清单 <span class="topbar-slash">/</span> 任务概览</span><span class="today" id="today"></span></header>
+      <div class="content-wrap">
+        <section class="intro" aria-labelledby="page-title">
+          <div><p class="greeting" id="greeting">你好，今天也慢慢来</p><h1 id="page-title">把事情，<br><span>一件件做好。</span></h1><p class="intro-copy">记录想做的事，给每一天多一点从容。</p></div>
+          <div class="date-stamp" aria-hidden="true"><span id="date-month"></span><strong id="date-day"></strong><small id="date-weekday"></small></div>
+        </section>
+
+        <section class="workspace" aria-label="任务管理">
+          <div class="workspace-heading"><div><p class="section-kicker">YOUR LIST</p><h2>任务清单 <span id="heading-count">0</span></h2></div><p>专注当下，完成每一小步。</p></div>
+          <form id="add-form" class="add-form">
+            <label class="sr-only" for="new-title">新任务名称</label><span class="add-plus" aria-hidden="true">＋</span><input id="new-title" name="title" maxlength="120" placeholder="接下来想做什么？" autocomplete="off" required><button type="submit">添加任务 <span aria-hidden="true">↗</span></button>
+          </form>
+          <div class="quick-options"><span>添加时设置</span><label><span class="sr-only">新任务优先级</span><select id="new-priority" aria-label="新任务优先级"><option value="medium">中优先级</option><option value="high">高优先级</option><option value="low">低优先级</option></select></label><label class="date-option"><span>截止日期</span><input type="date" id="new-date" aria-label="新任务截止日期"></label></div>
+          <div class="list-toolbar"><div class="filters" role="group" aria-label="按完成状态筛选"><button class="filter active" data-filter="all" aria-pressed="true">全部 <span data-total>0</span></button><button class="filter" data-filter="active" aria-pressed="false">未完成</button><button class="filter" data-filter="completed" aria-pressed="false">已完成</button></div><label class="search"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4 4"/></svg><span class="sr-only">搜索任务</span><input id="search" type="search" placeholder="搜索任务"></label></div>
+          <div id="task-list" class="task-list" aria-live="polite"></div>
+          <div id="empty-state" class="empty-state" hidden><div class="empty-illustration" aria-hidden="true"><span class="empty-check">✓</span><span class="empty-line one"></span><span class="empty-line two"></span><span class="empty-spark">✳</span></div><h3 id="empty-title"></h3><p id="empty-copy"></p></div>
+          <div class="list-footer"><span><span class="footer-dot"></span><span id="remaining">0</span> 件待完成</span><span>按自己的节奏，继续向前 <span aria-hidden="true">✳</span></span></div>
+        </section>
+        <footer class="page-footer"><span>有序 · 每天都有新的开始</span><span>一点一滴，自有回响。</span></footer>
+      </div>
+    </main>
+    <aside class="progress-panel" aria-label="任务进度"><div class="progress-top"><span>你的进度</span><span aria-hidden="true">↗</span></div><div class="progress-heading"><h2>每一步，<br>都算数。</h2><p>不用着急，看看你已经走了多远。</p></div><div class="progress-ring" id="progress-ring"><div><strong id="progress-percent">0<span>%</span></strong><small>完成进度</small></div></div><div class="progress-stats"><div><span>全部任务</span><strong data-total>0</strong></div><div><span>已完成</span><strong id="completed-count">0</strong></div></div><div class="progress-message"><span aria-hidden="true">✳</span><p id="progress-copy">从第一件小事开始，<br>今天也会很不错。</p></div><div class="panel-footer">KEEP GOING <span>✳</span></div></aside>
+  </div>
+  <dialog id="edit-dialog" aria-labelledby="edit-title"><form id="edit-form"><div class="dialog-heading"><div><p class="section-kicker">EDIT TASK</p><h2 id="edit-title">编辑任务</h2></div><button class="icon-button close-dialog" type="button" aria-label="关闭">×</button></div><label class="field">任务名称<input id="edit-name" maxlength="120" required></label><div class="dialog-row"><label class="field">优先级<select id="edit-priority"><option value="high">高优先级</option><option value="medium">中优先级</option><option value="low">低优先级</option></select></label><label class="field">截止日期（可选）<input id="edit-date" type="date"></label></div><div class="dialog-actions"><button type="button" class="button-secondary close-dialog">取消</button><button type="submit" class="button-primary">保存修改</button></div></form></dialog>
+</body>
+</html>

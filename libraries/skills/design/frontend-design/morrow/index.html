@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Morrow，构想中的城市通勤自行车。让每天的路，骑得轻松一点。">
+  <title>Morrow｜让每天的路，更轻松</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳至主要内容</a>
+  <header class="site-header">
+    <a class="wordmark" href="#top" aria-label="Morrow 首页">morrow<span>.</span></a>
+    <nav class="desktop-nav" aria-label="主导航">
+      <a href="#bike">认识单车</a><a href="#details">设计细节</a><a href="#life">骑行日常</a>
+    </nav>
+    <a class="header-cta" href="#test-ride">预约试骑 <span aria-hidden="true">↗</span></a>
+  </header>
+  <main id="main">
+    <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="hero-top">
+        <div><p class="hero-kicker">为城市日常而造</p><h1 id="hero-title">让每天的路，<br>更轻松。</h1></div>
+        <div class="hero-aside"><p>从家门口到目的地。<br>把通勤时间，变成自己的时间。</p><a class="round-link" href="#bike" aria-label="向下了解 Morrow">↓</a></div>
+      </div>
+      <div class="hero-image" role="img" aria-label="无品牌城市通勤自行车的 AI 概念示意图"><span class="image-caption">城市通勤，自在出发</span><span class="image-note">概念示意图，非实物</span></div>
+      <div class="hero-bottom"><p>一辆为每天而想的车。</p><a href="#test-ride">来感受一下 <span aria-hidden="true">↗</span></a></div>
+    </section>
+
+    <section class="intro section-pad" id="bike">
+      <div class="intro-heading"><p class="section-label">认识 Morrow</p><h2>少一点琐事，<br>多一点顺路。</h2></div>
+      <div class="intro-copy"><p>好的通勤，不必从赶路开始。</p><p>Morrow 是一款为城市短途出行构想的自行车。轻盈的车架、简洁的传动和随车照明，让你把注意力留给路上的风景。</p><a class="text-link" href="#details">看看设计细节 <span aria-hidden="true">↓</span></a></div>
+    </section>
+
+    <section class="details section-pad" id="details">
+      <div class="section-head"><div><p class="section-label">设计细节</p><h2>简单，才好每天骑。</h2></div><p>从出门到停靠，每一处设计都围绕日常。</p></div>
+      <div class="detail-layout">
+        <div class="detail-visual"><div class="detail-image" role="img" aria-label="城市自行车车架与传动部分的概念示意图"></div><span>概念示意图</span></div>
+        <div class="detail-list">
+          <article><span class="detail-icon" aria-hidden="true">⌁</span><div><h3>轻量车架</h3><p>骑起来轻快，上下楼或挪动车身时，也更从容。</p></div></article>
+          <article><span class="detail-icon belt-icon" aria-hidden="true">◉</span><div><h3>皮带传动</h3><p>简洁的传动设计，让日常骑行少一些打理的烦恼。</p></div></article>
+          <article><span class="detail-icon" aria-hidden="true">✳</span><div><h3>内置照明</h3><p>灯光融入车身，早出或晚归时，照亮回家的路。</p></div></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="life" id="life">
+      <div class="life-image"><div class="life-image-overlay"></div><p>你的城市，<br>你的路线。</p><span>概念示意图，非实物场景</span></div>
+      <div class="life-copy"><p class="section-label">骑行日常</p><h2>给城市生活<br>换一种节奏。</h2><p>穿过熟悉的街区，拐进常去的咖啡店。上班的路、见朋友的路，或只是想出去透透气的路，都值得好好骑。</p><a class="text-link" href="#test-ride">找到你的骑行节奏 <span aria-hidden="true">↗</span></a></div>
+    </section>
+
+    <section class="test-ride section-pad" id="test-ride">
+      <div class="form-intro"><p class="section-label">预约试骑</p><h2>下一段路，<br>一起出发。</h2><p>想象一下你的第一次骑行。填写下方演示表单，体验预约流程。</p><div class="demo-note"><strong>演示表单</strong><span>信息只在当前页面使用，不会发送、保存或创建真实预约。</span></div></div>
+      <form id="ride-form" class="ride-form">
+        <div class="form-row"><label for="name">怎么称呼你</label><input id="name" name="name" type="text" placeholder="请输入姓名" autocomplete="name" required></div>
+        <div class="form-row"><label for="contact">联系方式</label><input id="contact" name="contact" type="text" placeholder="手机号或邮箱" autocomplete="off" required></div>
+        <div class="form-row"><label for="time">希望试骑的时间</label><select id="time" name="time" required><option value="">请选择</option><option>工作日</option><option>周末</option><option>都可以</option></select></div>
+        <button type="submit">体验预约流程 <span aria-hidden="true">↗</span></button>
+        <p id="form-message" class="form-message" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+  </main>
+  <footer><a class="wordmark footer-logo" href="#top">morrow<span>.</span></a><p>让每天的路，更轻松。</p><div class="footer-right"><p>本站为虚构品牌概念展示。自行车画面由 AI 生成，仅作占位示意。</p><a href="#top">回到顶部 ↑</a></div></footer>
+</body>
+</html>
