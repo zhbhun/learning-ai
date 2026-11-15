@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>清单日常 · 让事情有处安放</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <!-- 场景：个人在桌面或手机上管理日常任务。视觉中心是可操作的任务行；进度来自实际完成数量。 -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./" aria-label="清单日常首页"><span class="brand-mark" aria-hidden="true">✓</span><span>清单日常</span></a>
+      <span class="top-note">专注眼前的一件事</span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="page-heading">
+      <div>
+        <p class="eyebrow">我的个人清单</p>
+        <h1>今天，也慢慢来。</h1>
+        <p class="intro">把事情记下来，把精力留给生活。</p>
+      </div>
+      <button class="primary-button" id="add-task" type="button"><span aria-hidden="true">＋</span> 添加任务</button>
+    </div>
+
+    <div class="layout">
+      <section class="task-panel" aria-labelledby="list-heading">
+        <div class="toolbar">
+          <div class="filters" role="group" aria-label="筛选任务">
+            <button class="filter is-active" type="button" data-filter="all" aria-pressed="true">全部 <span id="filter-all">0</span></button>
+            <button class="filter" type="button" data-filter="active" aria-pressed="false">待完成 <span id="filter-active">0</span></button>
+            <button class="filter" type="button" data-filter="completed" aria-pressed="false">已完成 <span id="filter-completed">0</span></button>
+          </div>
+          <label class="search-box"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4 4"></path></svg><span class="sr-only">搜索任务</span><input id="search" type="search" placeholder="搜索任务" autocomplete="off"></label>
+        </div>
+        <div class="list-heading"><h2 id="list-heading">任务清单</h2><span id="visible-count">0 项</span></div>
+        <ul id="task-list" class="task-list" aria-label="任务列表"></ul>
+        <div id="empty-state" class="empty-state" hidden></div>
+      </section>
+
+      <aside class="overview" aria-labelledby="overview-title">
+        <h2 id="overview-title">完成情况</h2>
+        <div class="progress-card">
+          <div class="progress-ring" id="progress-ring" role="progressbar" aria-label="任务完成进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="progress-value">0%</span></div>
+          <p id="progress-message">从一件小事开始吧</p>
+        </div>
+        <div class="stats" aria-label="任务统计">
+          <div><span>全部任务</span><strong id="total-count">0</strong></div>
+          <div><span>待完成</span><strong id="active-count">0</strong></div>
+          <div><span>已完成</span><strong id="completed-count">0</strong></div>
+        </div>
+        <p class="side-note">清空脑海，腾出空间。<br>今天也给自己一点从容。</p>
+      </aside>
+    </div>
+  </main>
+
+  <dialog id="task-dialog" aria-labelledby="dialog-title">
+    <form id="task-form">
+      <div class="dialog-heading"><div><p class="eyebrow">我的任务</p><h2 id="dialog-title">添加任务</h2></div><button class="icon-button close-button" type="button" id="close-dialog" aria-label="关闭">×</button></div>
+      <label class="field" for="task-title"><span>任务名称 <span class="required">*</span></span><input id="task-title" name="title" type="text" placeholder="例如：预约年度体检" maxlength="100" required autocomplete="off"><small>用一句话记下要做的事</small></label>
+      <div class="form-row">
+        <label class="field" for="task-priority"><span>优先级</span><select id="task-priority" name="priority"><option value="medium">中优先级</option><option value="high">高优先级</option><option value="low">低优先级</option></select></label>
+        <label class="field" for="task-date"><span>截止日期 <em>选填</em></span><input id="task-date" name="dueDate" type="date"></label>
+      </div>
+      <div class="dialog-actions"><button class="secondary-button" type="button" id="cancel-dialog">取消</button><button class="primary-button" type="submit" id="save-task">添加任务</button></div>
+    </form>
+  </dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
+    <div class="delete-content"><h2 id="delete-title">删除这项任务？</h2><p id="delete-description">删除后无法恢复。</p><div class="dialog-actions"><button class="secondary-button" type="button" id="cancel-delete">取消</button><button class="danger-button" type="button" id="confirm-delete">删除任务</button></div></div>
+  </dialog>
+  <div id="announcement" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>
