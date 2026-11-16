@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Patchwise 是一款面向小团队的 AI 代码审查工具，帮助你理解变更、发现潜在问题并准备审查建议。">
+  <title>Patchwise — 让每次代码审查，更进一步</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2214%22 height=%2214%22 x=%222%22 y=%222%22 rx=%222%22 fill=%22%230066cc%22/%3E%3Crect width=%2214%22 height=%2214%22 x=%2218%22 y=%222%22 rx=%222%22 fill=%22%230066cc%22 opacity=%22.55%22/%3E%3Crect width=%2214%22 height=%2214%22 x=%222%22 y=%2218%22 rx=%222%22 fill=%22%230066cc%22 opacity=%22.75%22/%3E%3Crect width=%2214%22 height=%2214%22 x=%2218%22 y=%2218%22 rx=%222%22 fill=%22%230066cc%22/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <header class="global-header">
+    <nav class="nav wrap" aria-label="主导航">
+      <a class="brand" href="#top" aria-label="Patchwise 首页"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>patchwise</span></a>
+      <div class="nav-links"><a href="#features">产品能力</a><a href="#workflow">工作流程</a><a href="#trial">申请试用</a></div>
+      <a class="nav-cta" href="#trial">开始试用 <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="eyebrow-dot"></span> 为认真写代码的团队而造</p>
+        <h1>好的代码，<br>从更好的审查开始。</h1>
+        <p class="hero-lead">看懂每一次变更，发现容易遗漏的问题。<br class="desktop-only">让团队把时间留给更有价值的讨论。</p>
+        <div class="actions"><a class="button button-primary" href="#trial">申请试用 <span aria-hidden="true">↗</span></a><a class="text-link" href="#features">了解 Patchwise <span aria-hidden="true">↓</span></a></div>
+      </div>
+      <div class="product-stage" aria-label="Patchwise 代码审查界面示例">
+        <div class="product-window">
+          <div class="window-top"><div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div><span class="window-title">patchwise / review</span><span class="window-demo">示例界面</span></div>
+          <div class="app-layout">
+            <aside class="app-sidebar" aria-hidden="true"><div class="side-logo"><span class="mini-mark">✳</span> patchwise</div><div class="side-label">工作区</div><div class="side-active"><span>▦</span> 代码审查</div><div class="side-item"><span>▤</span> 项目</div><div class="side-bottom">⌘ &nbsp; 设置</div></aside>
+            <div class="app-main">
+              <div class="app-heading"><div><div class="breadcrumbs">代码审查 <span>/</span> Pull request</div><h2>处理用户会话过期</h2><div class="meta"><span class="avatar">L</span> lin &nbsp;提出变更 <span class="meta-sep">·</span> <span class="branch">feature/session-timeout</span></div></div><span class="review-badge"><span>✦</span> 审查完成</span></div>
+              <div class="app-tabs" role="tablist" aria-label="审查示例视图"><button role="tab" id="tab-summary" aria-controls="panel-summary" aria-selected="true" tabindex="0">变更概览</button><button role="tab" id="tab-code" aria-controls="panel-code" aria-selected="false" tabindex="-1">代码变更</button></div>
+              <div class="app-panel" role="tabpanel" id="panel-summary" aria-labelledby="tab-summary">
+                <div class="panel-heading"><span class="spark">✦</span><div><strong>变更摘要</strong><p>Patchwise 已整理本次变更的重点</p></div></div>
+                <p class="summary-text">此变更为用户会话增加过期检查，并在会话失效时返回登录页面。</p>
+                <div class="finding"><div class="finding-icon">!</div><div><div class="finding-title">值得关注 <span>潜在问题</span></div><p>过期时间为空时，当前判断可能跳过校验。建议先检查 <code>expiresAt</code> 是否存在。</p><div class="finding-location">session.ts <span>·</span> 第 24 行</div></div></div>
+                <div class="app-foot"><span>✦ &nbsp; 由 AI 生成，请结合上下文判断</span><span>查看建议 →</span></div>
+              </div>
+              <div class="app-panel code-panel" role="tabpanel" id="panel-code" aria-labelledby="tab-code" hidden>
+                <div class="code-header"><span>⌘ &nbsp; session.ts</span><span>示例变更</span></div>
+                <pre><code><span class="code-line"><b>21</b>  function isExpired(session) {</span><span class="code-line"><b>22</b>    const { expiresAt } = session;</span><span class="code-line added"><b>23</b> +  if (!expiresAt) return true;</span><span class="code-line"><b>24</b>    return Date.now() &gt; expiresAt;</span><span class="code-line"><b>25</b>  }</span></code></pre>
+                <div class="code-note"><span class="spark">✦</span><div><strong>审查建议</strong><p>明确处理缺失的过期时间，避免无效会话继续使用。</p></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="hero-caption">从变更到建议，审查思路一目了然。 <span>↑ 产品界面示例</span></p>
+    </section>
+
+    <section class="intro-section" id="features">
+      <div class="section-heading"><p class="eyebrow">专注重要的事</p><h2>代码会变。<br>清晰的理解，不该缺席。</h2><p>每一次合并都有上下文。Patchwise 帮你把它们串起来，让审查从理解开始。</p></div>
+      <div class="feature-grid wrap-wide">
+        <article class="feature-card feature-dark"><div class="feature-number">01 / 理解变更</div><div class="feature-content"><div class="feature-icon">≋</div><h3>先看全貌，<br>再深入细节。</h3><p>将代码变更整理成简明摘要，快速了解这次提交做了什么、为什么值得关注。</p></div><div class="feature-visual summary-visual" aria-hidden="true"><div class="visual-label">变更摘要 <span>✦</span></div><div class="visual-line long"></div><div class="visual-line"></div><div class="visual-line short"></div><div class="visual-tag">会话处理</div><div class="visual-tag">过期校验</div></div></article>
+        <article class="feature-card feature-light"><div class="feature-number">02 / 发现问题</div><div class="feature-content"><div class="feature-icon outline-icon">⌁</div><h3>那些容易漏掉的，<br>多看一眼。</h3><p>关注边界条件和潜在缺陷，把值得讨论的地方带到审查者面前。</p></div><div class="feature-visual issue-visual" aria-hidden="true"><div class="issue-row"><span>!</span><div><strong>可能遗漏的边界条件</strong><small>session.ts · 第 24 行</small></div></div><div class="issue-code">if (!expiresAt) <span>return true;</span></div></div></article>
+        <article class="feature-card feature-wide"><div class="feature-content"><div class="feature-number">03 / 提出建议</div><h3>让反馈，<br>成为下一步的起点。</h3><p>围绕具体代码生成审查建议，帮助团队更快展开有上下文的讨论。最终判断，始终由你和团队做出。</p><a class="text-link" href="#workflow">看看如何使用 <span aria-hidden="true">→</span></a></div><div class="comment-visual" aria-hidden="true"><div class="comment-top"><span class="spark">✦</span> Patchwise <small>审查建议</small></div><p>建议先处理过期时间缺失的情况，再进行时间比较。</p><div class="comment-reply">↳ &nbsp; 基于代码上下文，继续讨论</div></div></article>
+      </div>
+    </section>
+
+    <section class="workflow" id="workflow"><div class="wrap"><div class="workflow-heading"><p class="eyebrow">工作流程</p><h2>从变更，到更好的合并。</h2><p>把审查放回开发流程，让每一步都更清楚。</p></div><div class="steps"><article><div class="step-top"><span>01</span><span>↗</span></div><h3>提交代码变更</h3><p>准备好你的 pull request，为审查提供代码和变更上下文。</p></article><article><div class="step-top"><span>02</span><span>✦</span></div><h3>查看审查结果</h3><p>阅读变更摘要、潜在问题和对应代码位置，抓住讨论重点。</p></article><article><div class="step-top"><span>03</span><span>✓</span></div><h3>讨论并决定</h3><p>结合团队经验审视建议，完善代码，再放心推进合并。</p></article></div><p class="workflow-note">AI 是审查的助手，开发者始终掌握最终判断。</p></div></section>
+
+    <section class="trial-section" id="trial"><div class="trial-layout wrap"><div class="trial-copy"><p class="eyebrow">准备好了吗？</p><h2>下一次审查，<br>从容一点。</h2><p>让 Patchwise 陪你一起看清代码的每一次变化。</p><div class="trial-decoration" aria-hidden="true"><span>+</span><span>−</span><span>✓</span><span>✦</span></div></div><div class="form-card"><div class="form-header"><div><p class="form-kicker">PATCHWISE / 试用申请</p><h3>申请试用</h3></div><span class="demo-pill">本地演示</span></div><p>填写下方信息，体验申请流程。</p><form id="trial-form"><label for="name">怎么称呼你</label><input id="name" name="name" autocomplete="name" placeholder="你的名字" required><label for="email">工作邮箱</label><input id="email" name="email" type="email" autocomplete="email" placeholder="name@company.com" required><label for="team">团队规模 <span>（可选）</span></label><select id="team" name="team"><option value="">请选择</option><option>1–5 人</option><option>6–20 人</option><option>21 人及以上</option></select><button class="button button-primary form-submit" type="submit">体验申请流程 <span aria-hidden="true">↗</span></button><p class="form-disclaimer">这是本地演示表单，信息不会发送或保存。</p><p class="form-message" id="form-message" role="status" hidden>演示完成。你的信息没有被发送或保存。</p></form></div></div></section>
+  </main>
+  <footer><div class="wrap footer-inner"><a class="brand footer-brand" href="#top"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>patchwise</span></a><p>为更好的代码对话而造。</p><div class="footer-links"><a href="#features">产品能力</a><a href="#workflow">工作流程</a><a href="#trial">申请试用</a></div><div class="footer-bottom"><span>© Patchwise</span><span>虚构产品 · 网站演示</span><a href="#top">回到顶部 ↑</a></div></div></footer>
+</body>
+</html>

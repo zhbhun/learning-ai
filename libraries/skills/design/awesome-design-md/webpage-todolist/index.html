@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf9f5">
+  <title>一日清单 — 把日子过得有条理</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="一日清单首页"><span class="brand-mark" aria-hidden="true">✳</span><span>一日清单</span></a>
+    <span class="topbar-note">给生活留一点从容 <span aria-hidden="true">✳</span></span>
+  </header>
+  <main class="workspace">
+    <aside class="overview" aria-label="任务概览">
+      <div class="eyebrow"><span class="eyebrow-dot"></span> YOUR DAILY SPACE</div>
+      <h1>把日子过得<br><em>有条理。</em></h1>
+      <p class="intro">把事情写下来，<br>把心思留给更重要的事。</p>
+      <section class="progress-card" aria-labelledby="progress-title">
+        <div class="card-top"><span id="progress-title">完成进度</span><span class="card-star" aria-hidden="true">✳</span></div>
+        <div class="progress-number"><strong id="percentage">0</strong><span>%</span></div>
+        <p id="progress-copy">每一步，都算数。</p>
+        <div class="progress-track" role="progressbar" aria-label="任务完成进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress-fill"></div></div>
+        <div class="stats"><div><strong id="total-count">0</strong><span>全部任务</span></div><div><strong id="done-count">0</strong><span>已完成</span></div></div>
+      </section>
+      <div class="aside-footer"><span>ONE THING AT A TIME</span><span aria-hidden="true">↗</span></div>
+    </aside>
+    <section class="main-panel" aria-labelledby="list-title">
+      <div class="panel-heading">
+        <div><div class="eyebrow section-label">THE LITTLE THINGS</div><h2 id="list-title">我的清单<span class="title-period">.</span></h2><p>一步一步，完成今天的小事。</p></div>
+        <div class="date-block"><span id="today-weekday"></span><strong id="today-date"></strong></div>
+      </div>
+      <form id="add-form" class="add-card">
+        <div class="add-title"><span class="add-icon" aria-hidden="true">＋</span><label for="new-title">添加一件事</label></div>
+        <input id="new-title" name="title" maxlength="200" placeholder="接下来想做什么？" required autocomplete="off">
+        <div class="add-bottom">
+          <div class="form-options">
+            <label class="field-label"><span>优先级</span><select id="new-priority" name="priority"><option value="medium">中优先级</option><option value="high">高优先级</option><option value="low">低优先级</option></select></label>
+            <label class="field-label date-field"><span>截止日期（可选）</span><input id="new-date" name="dueDate" type="date" aria-label="截止日期（可选）"></label>
+          </div>
+          <button class="primary-button" type="submit"><span aria-hidden="true">＋</span> 添加任务</button>
+        </div>
+      </form>
+      <div class="list-toolbar">
+        <div class="filters" role="group" aria-label="按状态筛选任务">
+          <button type="button" class="filter active" data-filter="all" aria-pressed="true">全部 <span id="filter-all-count">0</span></button>
+          <button type="button" class="filter" data-filter="active" aria-pressed="false">未完成</button>
+          <button type="button" class="filter" data-filter="completed" aria-pressed="false">已完成</button>
+        </div>
+        <label class="search"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4 4"></path></svg><span class="sr-only">搜索任务</span><input id="search" type="search" placeholder="搜索任务" autocomplete="off"></label>
+      </div>
+      <div class="list-meta"><span>任务清单</span><span id="list-count">0 项任务</span></div>
+      <ul id="task-list" class="task-list" aria-label="任务列表"></ul>
+      <div id="empty-state" class="empty-state"><div class="empty-illustration" aria-hidden="true"><span>✳</span><i></i><i></i><i></i></div><h3 id="empty-title">从一件小事开始</h3><p id="empty-copy">写下第一件想做的事，让今天更有方向。</p></div>
+      <p id="storage-message" class="storage-message" role="status" hidden>无法保存到本地存储，请检查浏览器设置。</p>
+      <div class="panel-footer"><span>留一点空间，给自己。</span><span>MADE FOR YOUR EVERYDAY <span aria-hidden="true">✳</span></span></div>
+    </section>
+  </main>
+  <dialog id="edit-dialog" aria-labelledby="edit-heading">
+    <form id="edit-form">
+      <div class="dialog-heading"><div><div class="eyebrow section-label">MAKE IT YOURS</div><h2 id="edit-heading">编辑任务<span class="title-period">.</span></h2></div><button type="button" class="icon-button close-dialog" aria-label="关闭编辑">×</button></div>
+      <label class="dialog-label" for="edit-title">任务名称</label><input id="edit-title" maxlength="200" required autocomplete="off">
+      <div class="dialog-fields"><label class="dialog-label">优先级<select id="edit-priority"><option value="high">高优先级</option><option value="medium">中优先级</option><option value="low">低优先级</option></select></label><label class="dialog-label">截止日期（可选）<input id="edit-date" type="date"></label></div>
+      <div class="dialog-actions"><button type="button" class="secondary-button close-dialog">取消</button><button type="submit" class="primary-button">保存修改</button></div>
+    </form>
+  </dialog>
+  <div id="announcement" class="sr-only" aria-live="polite"></div>
+</body>
+</html>
