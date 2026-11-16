@@ -1,6 +1,5 @@
 ```md
-/frontend-design 在当前项目中新建一个独立目录 todolist，
-从零设计并实现一个 Todo List Web 应用。
+/frontend-design 在 ./todolist 放一个从零设计并实现一个 Todo List Web 应用。
 
 产品背景：
 - 这是一个帮助个人管理日常任务的轻量应用。

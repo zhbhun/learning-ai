@@ -1,4 +1,4 @@
-/ui-ux-pro-max /slides 在 ./experiments/team-briefing 从零设计并实现一份中文产品方案演示文稿。
+/ui-ux-pro-max /slides 在 ./presentation-team-briefing 从零设计并实现一份中文产品方案演示文稿。
 
 演示主题：
 - 为虚构的社区图书馆设计「阅邻」预约借书服务，向图书馆负责人介绍方案并争取开展小范围试点。

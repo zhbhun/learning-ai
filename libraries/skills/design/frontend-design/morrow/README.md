@@ -1,5 +1,5 @@
 ```markdown
-/design-taste-frontend 在当前项目新建目录放一个从零设计并实现一个完整的网站（不要参考已有示例）。
+/design-taste-frontend 在 ./morrow 目录放一个从零设计并实现一个完整的网站。
 
 项目：Morrow，一款虚构的城市通勤自行车。
 

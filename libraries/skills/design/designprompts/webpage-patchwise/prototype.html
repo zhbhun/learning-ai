@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Patchwise 是面向小型开发团队的 AI 代码审查工具，帮助你理解变更、发现问题并给出审查建议。">
+  <title>Patchwise — 让每一次合并，更有把握</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">跳到主要内容</a>
+<header class="header wrap">
+  <a class="brand" href="#top" aria-label="Patchwise 首页"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>patchwise<span class="brand-dot">.</span></a>
+  <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="nav">菜单 <span aria-hidden="true">☰</span></button>
+  <nav id="nav" class="nav" aria-label="主导航"><a href="#features">产品功能</a><a href="#workflow">工作流程</a><a href="#examples">审查示例</a><a href="#faq">常见问题</a><a class="button button-small" href="#trial">申请试用 <span aria-hidden="true">↗</span></a></nav>
+</header>
+<main id="main">
+  <section id="top" class="hero wrap">
+    <div class="hero-copy">
+      <p class="eyebrow"><span class="status-dot"></span> 为认真写代码的团队而造</p>
+      <h1>让每一次合并，<br><span>更有把握。</span></h1>
+      <p class="hero-lead">Patchwise 是你的 AI 代码审查搭档。理解每一处变更，发现潜在问题，让团队把注意力留给真正重要的讨论。</p>
+      <div class="actions"><a class="button" href="#trial">申请试用 <span aria-hidden="true">↗</span></a><a class="text-link" href="#features">看看它如何工作 <span aria-hidden="true">↓</span></a></div>
+      <p class="trust"><span class="trust-icon">✳</span> 为小型开发团队设计 <span>·</span> 人始终掌握最终决定权</p>
+      <div class="hero-facts"><div><strong>01</strong><span>理解变更</span></div><div><strong>02</strong><span>发现问题</span></div><div><strong>03</strong><span>提出建议</span></div></div>
+    </div>
+    <div class="product-scene" aria-label="Patchwise 代码审查界面示例">
+      <div class="scene-label"><span>PATCHWISE / REVIEW</span><span>示例界面 ↗</span></div>
+      <div class="browser-window">
+        <div class="browser-bar"><div class="dots"><i></i><i></i><i></i></div><span>patchwise / review</span><span>⌘ K</span></div>
+        <div class="app-body"><aside class="app-sidebar"><div class="app-logo">✳</div><span class="side-active">▧</span><span>⌘</span><span>◇</span><span>⚙</span></aside>
+          <div class="app-main"><div class="app-top"><span>Pull requests <b> / </b> #128</span><span class="app-badge">● 审查完成</span></div><h3>处理用户会话过期</h3><p class="app-sub">feature/session-refresh <span>→</span> main</p><div class="app-tabs"><b>审查概览</b><span>文件变更 <em>3</em></span><span>对话</span></div>
+          <div class="summary-card"><div class="summary-heading"><span class="spark">✳</span><b>变更摘要</b></div><p>此次变更增加了会话刷新逻辑，并在请求失败时尝试重新获取令牌。</p><div class="summary-meta">涉及 3 个文件 <span>·</span> 建议关注错误处理</div></div>
+          <div class="code-head"><span>▧ &nbsp; src/auth/session.ts</span><span>···</span></div><div class="code"><div><span>24</span> <i>async function</i> refreshSession() {</div><div><span>25</span> &nbsp; <i>const</i> token = <i>await</i> getToken();</div><div class="code-add"><span>26</span> + &nbsp; <i>return</i> api.refresh(token);</div><div><span>27</span> }</div></div>
+          <div class="review-note"><span class="note-icon">✳</span><div><b>可以考虑处理令牌为空的情况</b><p>当 getToken() 返回空值时，刷新请求可能失败。建议在调用前增加检查。</p><span>审查建议 · 示例</span></div></div>
+          </div></div>
+      </div>
+      <div class="scene-bottom"><span>LESS GUESSING.</span><span>MORE CLARITY. &nbsp; ↗</span></div>
+    </div>
+  </section>
+  <section class="capabilities wrap" aria-label="审查关注点"><p>从变更到合并，关注每个关键细节</p><div class="capability-list"><span>⌘ &nbsp;上下文</span><span>◇ &nbsp;逻辑缺陷</span><span>▧ &nbsp;边界情况</span><span>↗ &nbsp;可读性</span><span>◉ &nbsp;错误处理</span><span>✳ &nbsp;审查建议</span></div></section>
+  <section id="features" class="section wrap"><div class="section-heading center"><p class="eyebrow">THE DETAILS MATTER / 01</p><h2>好的审查，从看清变更开始。</h2><p>少一点来回切换，多一点对代码本身的理解。</p></div>
+    <div class="feature-row"><div class="feature-art art-summary"><div class="mini-window"><div class="mini-bar"><span>● ● ●</span><span>变更概览</span><span>↗</span></div><div class="mini-content"><p class="mini-label">✳ &nbsp; PATCHWISE SUMMARY</p><h4>这次提交做了什么？</h4><p>新增会话刷新逻辑，减少令牌过期后需要重新登录的情况。</p><div class="mini-line"><span>01</span> 增加令牌刷新方法 <b>↗</b></div><div class="mini-line"><span>02</span> 更新请求拦截逻辑 <b>↗</b></div><div class="mini-line"><span>03</span> 补充失败处理路径 <b>↗</b></div></div></div><span class="art-index">01 / UNDERSTAND</span></div><div class="feature-copy"><p class="eyebrow">01 / 理解</p><h3>先看全局，<br>再看每一行。</h3><p>把零散的代码改动整理成清晰摘要，快速了解变更目的和涉及的部分。</p><a class="inline-link" href="#workflow">了解工作流程 <span>↗</span></a></div></div>
+    <div class="feature-row reverse"><div class="feature-art art-find"><div class="issue-card"><div class="issue-top"><span>◉ &nbsp; 潜在问题</span><span>NEEDS ATTENTION</span></div><h4>空值可能导致请求失败</h4><p>令牌不存在时，当前逻辑仍会发起刷新请求。</p><div class="issue-code"><span>25</span> const token = await getToken();<br><span>26</span> return api.refresh(token);</div><div class="issue-foot"><span>↳ &nbsp; session.ts : 26</span><span>查看上下文 ↗</span></div></div><span class="art-index">02 / FIND</span></div><div class="feature-copy"><p class="eyebrow">02 / 发现</p><h3>值得留意的地方，<br>不必靠猜。</h3><p>从上下文出发指出潜在缺陷和边界情况，并说明为什么值得关注。</p><a class="inline-link" href="#examples">查看审查示例 <span>↗</span></a></div></div>
+    <div class="feature-row"><div class="feature-art art-suggest"><div class="suggest-card"><div class="suggest-user"><span>✳</span><div><b>Patchwise</b><small>审查建议 · 示例</small></div><em>···</em></div><p>建议在刷新前检查令牌，并为缺失令牌的情况返回明确错误。</p><div class="suggest-code"><span>+</span> if (!token) {<br><span>+</span> &nbsp; throw new AuthError();<br><span>+</span> }</div><div class="suggest-actions"><span>✓ &nbsp; 有帮助</span><span>回复建议 &nbsp; ↗</span></div></div><span class="art-index">03 / SUGGEST</span></div><div class="feature-copy"><p class="eyebrow">03 / 建议</p><h3>不止指出问题，<br>也给出下一步。</h3><p>将发现转化为具体、可讨论的审查建议。由开发者判断、调整并决定如何处理。</p><a class="inline-link" href="#trial">开始体验 <span>↗</span></a></div></div>
+  </section>
+  <section id="workflow" class="section process wrap"><div class="process-intro"><p class="eyebrow">A CLEARER REVIEW / 02</p><h2>从提交到合并，<br>思路始终清晰。</h2><p>让审查围绕代码展开，而不是围绕寻找上下文展开。</p></div><ol class="steps"><li><span>01</span><div><h3>提交代码变更</h3><p>准备好需要审查的变更，让 Patchwise 从整体上下文开始理解。</p></div></li><li><span>02</span><div><h3>查看分析与建议</h3><p>阅读变更摘要，定位潜在问题，并结合相关代码查看建议。</p></div></li><li><span>03</span><div><h3>讨论、调整，然后合并</h3><p>与团队一起判断建议，完成必要修改，由人做出最终决定。</p></div></li></ol></section>
+  <section id="examples" class="section examples wrap"><div class="examples-head"><div><p class="eyebrow">IN CONTEXT / 03</p><h2>一条好建议，<br>应该说清楚为什么。</h2></div><p>以下为虚构代码的审查示例，用来展示建议的表达方式。</p></div><div class="example-grid"><article class="example-main"><span class="quote-mark">“</span><p>这里的重试没有设置上限。如果服务持续不可用，可能导致请求不断重试。建议限制次数，并在失败后返回明确错误。</p><div class="example-by"><span>✳</span><div><b>错误处理</b><small>审查建议示例 / retry.ts</small></div></div></article><article class="example-small"><span>01 / 边界情况</span><p>当列表为空时，这里访问第一项可能得到 undefined。建议先检查长度。</p><small>审查建议示例 / list.ts</small></article><article class="example-small"><span>02 / 可读性</span><p>这个条件包含多层判断，可以提取为命名函数，让意图更容易理解。</p><small>审查建议示例 / access.ts</small></article></div></section>
+  <section class="section wrap plans"><div class="section-heading center"><p class="eyebrow">BUILT FOR YOUR TEAM / 04</p><h2>从一次更好的审查开始。</h2><p>Patchwise 为不同协作场景而构想。方案与价格尚未公布。</p></div><div class="plan-grid"><article><p class="plan-name">个人探索</p><h3>了解产品</h3><p>适合想先了解代码审查体验的开发者。</p><a class="button outline" href="#trial">申请试用 ↗</a><ul><li>变更摘要</li><li>潜在问题提示</li><li>审查建议示例</li></ul></article><article class="featured-plan"><div class="plan-title"><p class="plan-name">团队协作</p><span>推荐关注</span></div><h3>一起审查</h3><p>为需要共同理解代码的小型团队设计。</p><a class="button" href="#trial">申请试用 ↗</a><ul><li>理解代码变更</li><li>关注潜在缺陷</li><li>围绕建议展开讨论</li></ul></article><article><p class="plan-name">更多需求</p><h3>持续探索</h3><p>适合希望了解后续产品方向的团队。</p><a class="button outline" href="#trial">申请试用 ↗</a><ul><li>了解产品方向</li><li>分享团队需求</li><li>关注后续进展</li></ul></article></div><p class="plan-note">以上为产品方向示意，并非已发布的服务方案或功能承诺。</p></section>
+  <section id="faq" class="section faq wrap"><div><p class="eyebrow">GOOD TO KNOW / 05</p><h2>还有一些<br>你可能想知道的。</h2><p>关于 Patchwise 和这个演示页面。</p></div><div class="faq-list"><details><summary>Patchwise 是什么？</summary><p>Patchwise 是一个虚构的 AI 代码审查产品概念，旨在帮助小型团队理解变更、发现问题并讨论建议。</p></details><details><summary>它会替代人工代码审查吗？</summary><p>不会。产品的设计思路是辅助审查，建议需要由开发者结合上下文判断，最终决定权始终属于团队。</p></details><details><summary>页面中的审查内容是真实的吗？</summary><p>不是。界面和审查建议均为虚构示例，用于说明产品体验。</p></details><details><summary>现在可以连接我的代码仓库吗？</summary><p>目前不可以。这是一个静态演示网站，没有连接代码仓库或后台服务。</p></details><details><summary>试用需要付费吗？</summary><p>方案和价格尚未公布；本页面的申请表单仅用于演示，不会创建真实试用。</p></details><details><summary>填写表单后会发生什么？</summary><p>表单只在浏览器本地展示演示提示，不会发送或保存你的信息。</p></details></div></section>
+  <section id="trial" class="closing"><div class="wrap closing-inner"><div><p class="eyebrow">LET'S REVIEW BETTER</p><h2>下一次合并，<br>从更清晰的审查开始。</h2><p>留下信息，体验申请试用的流程。</p></div><form id="trial-form" class="trial-form"><div class="form-title"><b>申请试用</b><span>本地演示</span></div><p>这是演示表单，信息不会发送或保存。</p><label for="email">工作邮箱</label><div class="input-row"><input id="email" name="email" type="email" placeholder="name@company.com" required autocomplete="email"><button class="button" type="submit" disabled>演示申请 ↗</button></div><p id="form-message" class="form-message" role="status" aria-live="polite"></p><a href="#features">再看看产品功能 ↑</a></form></div></section>
+</main>
+<footer class="footer wrap"><div class="footer-main"><div><a class="brand" href="#top"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>patchwise<span class="brand-dot">.</span></a><p>让每一次合并，更有把握。</p></div><div><b>产品</b><a href="#features">产品功能</a><a href="#workflow">工作流程</a><a href="#examples">审查示例</a></div><div><b>了解更多</b><a href="#faq">常见问题</a><a href="#trial">申请试用</a></div><div><b>关于</b><span>虚构产品概念</span><span>静态网站演示</span></div></div><div class="footer-bottom"><span>© 2026 Patchwise. 虚构产品，页面仅供演示。</span><a href="#top">回到顶部 ↑</a></div></footer>
+</body></html>
