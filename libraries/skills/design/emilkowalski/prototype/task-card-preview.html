@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>任务卡片 · 交互预览</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #182234;
+      --muted: #536176;
+      --line: #dce3ee;
+      --blue: #385cd1;
+      --blue-dark: #2445af;
+      --pale: #edf2fc;
+      --paper: #fff;
+      --high: #92391f;
+      --high-bg: #fff0e8;
+      --done: #236748;
+      --done-bg: #e8f5ed;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-padding-bottom: 74px; }
+    body {
+      margin: 0;
+      min-width: 280px;
+      background: #f1f4f8;
+      color: var(--ink);
+      font: 15px/1.5 system-ui, sans-serif;
+    }
+    h1, h2, p { margin: 0; }
+    [hidden] { display: none !important; }
+    .bar { background: var(--paper); border-bottom: 1px solid var(--line); }
+    .bar-inner, main { width: min(100% - 40px, 820px); margin-inline: auto; }
+    .bar-inner { display: flex; align-items: center; gap: 12px; min-height: 68px; }
+    .mark {
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: var(--blue);
+      color: white;
+      font-size: 20px;
+    }
+    .bar-caption { margin-left: auto; color: var(--muted); font-size: 13px; }
+    main { padding-block: clamp(36px, 9vh, 85px) 104px; }
+    h1 { font-size: clamp(30px, 5vw, 42px); line-height: 1.15; font-weight: 760; }
+    .intro { margin-top: 12px; color: var(--muted); }
+    .board { margin-top: 30px; border-top: 1px solid var(--line); padding-top: 17px; }
+    .board-header { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
+    .board-header strong { font-size: 14px; }
+    .board-count { color: var(--muted); font-size: 13px; }
+    .card {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      box-shadow: 0 10px 30px #1822340b;
+    }
+    .task-title { font-size: 20px; line-height: 1.3; font-weight: 740; overflow-wrap: anywhere; }
+    .description { color: var(--muted); }
+    .meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      min-height: 24px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+    .priority { background: var(--high-bg); color: var(--high); }
+    .status { background: #e9edf6; color: #36476a; }
+    [data-complete] .status { background: var(--done-bg); color: var(--done); }
+    .card button, .card input { font-family: inherit; font-size: inherit; line-height: inherit; }
+    .card button { cursor: pointer; }
+    .card :is(button, input, summary):focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 3px;
+    }
+    .action {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 42px;
+      color: var(--blue-dark);
+      background: var(--pale);
+      border: 1px solid transparent;
+      border-radius: 8px;
+      padding: 8px 13px;
+      text-align: center;
+      font-weight: 650;
+    }
+    .primary { background: var(--blue); color: white; }
+    [data-complete] .toggle { background: var(--done-bg); color: var(--done); }
+    @media (hover: hover) {
+      .action:hover { border-color: currentColor; }
+      .action.primary:hover { background: var(--blue-dark); }
+      [data-complete] .toggle:hover { background: #d9efe3; }
+    }
+    .date-form { display: grid; gap: 8px; }
+    .date-form label, .date-label { color: var(--muted); font-size: 13px; font-weight: 650; }
+    .form-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .date-form input {
+      flex: 1 1 150px;
+      min-width: 0;
+      min-height: 42px;
+      padding: 8px 10px;
+      border: 1px solid #b7c2d5;
+      border-radius: 8px;
+      background: white;
+      color: var(--ink);
+    }
+    .date-form .action { flex: 0 1 auto; }
+    .key-hint {
+      margin-top: 19px;
+      color: var(--muted);
+      text-align: center;
+      font-size: 13px;
+    }
+    kbd { font: inherit; font-weight: 650; }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    /* 清单 */
+    .list-row {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      gap: 14px;
+      align-items: start;
+      padding: 22px;
+    }
+    .check-target { display: grid; place-items: center; width: 42px; height: 42px; cursor: pointer; }
+    .check-target input { width: 22px; height: 22px; margin: 0; accent-color: var(--blue); cursor: pointer; }
+    .list-copy { padding-top: 4px; }
+    .list-copy .description { margin-block: 5px 12px; }
+    .list-date { gap: 7px; white-space: nowrap; }
+    .inline-editor { padding: 15px 22px 20px; border-top: 1px solid var(--line); background: #f8faff; border-radius: 0 0 17px 17px; }
+
+    /* 详情 */
+    .disclosure summary {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 16px;
+      align-items: center;
+      padding: 25px;
+      border-radius: 17px;
+      cursor: pointer;
+      list-style: none;
+    }
+    .disclosure summary::-webkit-details-marker { display: none; }
+    .summary-copy { display: grid; gap: 8px; }
+    .summary-meta { color: var(--muted); font-size: 13px; }
+    .summary-action {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 11px;
+      border-radius: 8px;
+      background: var(--pale);
+      color: var(--blue-dark);
+      font-size: 13px;
+      font-weight: 650;
+    }
+    .chevron {
+      width: 7px;
+      height: 7px;
+      border-right: 1.5px solid;
+      border-bottom: 1.5px solid;
+      transform: rotate(45deg) translateY(-2px);
+    }
+    .disclosure[open] .chevron { transform: rotate(225deg) translateY(-2px); }
+    .when-open, .disclosure[open] .when-closed { display: none; }
+    .disclosure[open] .when-open { display: inline; }
+    .details-body {
+      display: grid;
+      gap: 18px;
+      padding: 20px 25px 25px;
+      border-top: 1px solid var(--line);
+    }
+    .details-body .date-form { max-width: 420px; }
+    .details-body > .toggle { justify-self: start; }
+
+    /* 截止日期 */
+    .deadline-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(245px, .64fr); }
+    .date-feature {
+      grid-column: 2;
+      grid-row: 1;
+      display: grid;
+      align-content: center;
+      justify-items: start;
+      gap: 12px;
+      padding: 26px;
+      border-left: 1px solid #dce5fa;
+      border-radius: 0 17px 17px 0;
+      background: var(--pale);
+    }
+    .date-feature time { color: #1e3f93; }
+    .date-feature time strong {
+      display: block;
+      font-size: clamp(29px, 5vw, 46px);
+      line-height: 1.1;
+      letter-spacing: -.045em;
+    }
+    .date-feature time span { display: block; margin-top: 4px; }
+    .date-feature .action { background: white; border-color: #ccd8f2; }
+    .deadline-copy { grid-column: 1; grid-row: 1; display: grid; justify-items: start; gap: 10px; padding: 26px; }
+    .deadline-copy .task-title { font-size: 25px; }
+    .deadline-copy .toggle { margin-top: 8px; }
+    .date-dialog {
+      width: min(400px, calc(100% - 32px));
+      max-height: calc(100% - 32px);
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: white;
+      color: var(--ink);
+      box-shadow: 0 14px 40px #10203b38;
+    }
+    .date-dialog::backdrop { background: #10203b80; }
+    .date-dialog h2 { margin-bottom: 15px; font-size: 21px; }
+
+    @media (max-width: 540px) {
+      .bar-inner, main { width: calc(100% - 32px); }
+      main { padding-top: 32px; }
+      .board { margin-top: 22px; }
+      .list-row { grid-template-columns: auto minmax(0, 1fr); gap: 8px; padding: 16px; }
+      .list-date { grid-column: 2; justify-self: start; }
+      .inline-editor, .details-body, .disclosure summary { padding: 16px; }
+      .disclosure summary { gap: 8px; }
+      .summary-action { padding-inline: 8px; }
+      .deadline-card { grid-template-columns: minmax(0, 1fr); }
+      .date-feature {
+        grid-column: 1;
+        grid-row: 1;
+        padding: 16px;
+        border-left: 0;
+        border-bottom: 1px solid #dce5fa;
+        border-radius: 17px 17px 0 0;
+      }
+      .deadline-copy { grid-row: 2; padding: 16px; }
+    }
+
+.proto-picker {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(10, 10, 10, 0.82);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+    0 8px 24px rgba(0, 0, 0, 0.24),
+    0 2px 6px rgba(0, 0, 0, 0.12);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.proto-picker-highlight {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* The slide is enabled only after first paint (data-ready), so load doesn't animate. */
+.proto-picker[data-ready] .proto-picker-highlight {
+  transition:
+    transform 250ms cubic-bezier(0.23, 1, 0.32, 1),
+    width 250ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .proto-picker[data-ready] .proto-picker-highlight { transition: none; }
+}
+
+.proto-picker-item {
+  position: relative; /* sits above the highlight */
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    color 150ms ease-out,
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .proto-picker-item:hover {
+    color: rgba(255, 255, 255, 0.85);
+  }
+}
+
+.proto-picker-item:active {
+  transform: scale(0.97);
+}
+
+.proto-picker-item:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.4);
+  outline-offset: 2px;
+}
+
+.proto-picker-item[data-active] {
+  color: #fff;
+}
+
+.proto-picker-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.proto-picker-replay {
+  padding: 0 10px;
+  font-size: 14px;
+}
+
+.proto-picker[data-position="top"] {
+  bottom: auto;
+  top: 24px;
+}
+
+/* Keep the centered picker from shrinking to half the viewport on narrow screens. */
+.proto-picker { width: max-content; }
+  </style>
+</head>
+<body>
+  <header class="bar">
+    <div class="bar-inner">
+      <span class="mark" aria-hidden="true">✓</span>
+      <strong>任务看板</strong>
+      <span class="bar-caption">交互预览</span>
+    </div>
+  </header>
+  <main>
+    <h1>任务卡片</h1>
+    <p id="direction" class="intro"></p>
+    <section class="board" aria-label="产品演示任务">
+      <div class="board-header">
+        <strong>产品演示</strong>
+        <span class="board-count">1 项任务</span>
+      </div>
+      <div id="stage"></div>
+    </section>
+    <p class="key-hint">按 <kbd>1</kbd>、<kbd>2</kbd>、<kbd>3</kbd> 或 <kbd>←</kbd> <kbd>→</kbd> 切换方案</p>
+    <p id="announcement" class="sr-only" role="status"></p>
+  </main>
+<nav class="proto-picker" aria-label="切换原型">
+  <span class="proto-picker-highlight" aria-hidden="true"></span>
+  <button class="proto-picker-item" data-active aria-current="true">清单</button>
+  <button class="proto-picker-item">详情</button>
+  <button class="proto-picker-item">截止日期</button>
+</nav>
+  <script>
+    const title = '准备产品演示';
+    const description = '整理三项核心功能，与团队确认展示顺序。';
+    const task = { completed: false, due: '2026-11-20' };
+    const dateFormatter = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', timeZone: 'UTC' });
+    const weekdayFormatter = new Intl.DateTimeFormat('zh-CN', { weekday: 'short', timeZone: 'UTC' });
+    const directions = [
+      '用勾选框完成任务，点击日期就地修改。',
+      '展开任务查看说明、修改日期或更新状态。',
+      '将截止日期放在首位，在弹窗中调整。'
+    ];
+    const announcement = document.getElementById('announcement');
+    const direction = document.getElementById('direction');
+
+    const priority = '<span class="pill priority">高优先级</span>';
+    const status = '<span class="pill status" data-status></span>';
+    const completionButton = '<button type="button" class="action primary toggle" data-toggle></button>';
+    const dateText = '<time data-date></time>';
+
+    function dateForm(cancel = false) {
+      return `<form class="date-form">
+        <label for="due">截止日期</label>
+        <div class="form-row">
+          <input type="date" id="due" name="due" max="9999-12-31" required>
+          <button type="submit" class="action primary">保存日期</button>
+          ${cancel ? '<button type="button" class="action" data-cancel>取消</button>' : ''}
+        </div>
+      </form>`;
+    }
+
+    const variants = [
+      () => `<article class="card" aria-labelledby="task-title">
+        <div class="list-row">
+          <label class="check-target">
+            <input type="checkbox" data-toggle aria-label="完成准备产品演示">
+          </label>
+          <div class="list-copy">
+            <h2 class="task-title" id="task-title">${title}</h2>
+            <p class="description">${description}</p>
+            <div class="meta">${priority}${status}</div>
+          </div>
+          <button type="button" class="action list-date" aria-label="修改截止日期" aria-describedby="list-date"
+            aria-expanded="false" aria-controls="inline-editor" data-edit>
+            <span class="date-label" aria-hidden="true">截止</span>
+            <time id="list-date" data-date></time>
+          </button>
+        </div>
+        <div id="inline-editor" class="inline-editor" hidden>${dateForm(true)}</div>
+      </article>`,
+      () => `<article class="card" aria-label="${title}">
+        <details class="disclosure">
+          <summary>
+            <span class="summary-copy">
+              <strong class="task-title">${title}</strong>
+              <span class="meta summary-meta">${priority}${status}<span>截止 ${dateText}</span></span>
+            </span>
+            <span class="summary-action">
+              <span class="when-closed">展开详情</span>
+              <span class="when-open">收起详情</span>
+              <span class="chevron" aria-hidden="true"></span>
+            </span>
+          </summary>
+          <div class="details-body">
+            <p class="description">${description}</p>
+            ${dateForm()}
+            ${completionButton}
+          </div>
+        </details>
+      </article>`,
+      () => `<article class="card deadline-card" aria-labelledby="task-title">
+        <div class="date-feature">
+          <p class="date-label">截止日期</p>
+          <time data-date><strong></strong> <span></span></time>
+          <button type="button" class="action" aria-haspopup="dialog" data-edit>修改日期</button>
+        </div>
+        <div class="deadline-copy">
+          <div class="meta">${priority}${status}</div>
+          <h2 class="task-title" id="task-title">${title}</h2>
+          <p class="description">${description}</p>
+          ${completionButton}
+        </div>
+        <dialog class="date-dialog" aria-labelledby="dialog-title">
+          <h2 id="dialog-title">修改截止日期</h2>
+          ${dateForm(true)}
+        </dialog>
+      </article>`
+    ];
+
+    function updateCompletion(card) {
+      card.toggleAttribute('data-complete', task.completed);
+      card.querySelector('[data-status]').textContent = task.completed ? '已完成' : '未完成';
+      const toggle = card.querySelector('[data-toggle]');
+      if (toggle instanceof HTMLInputElement) {
+        toggle.checked = task.completed;
+      } else {
+        toggle.textContent = task.completed ? '取消完成' : '完成任务';
+      }
+    }
+
+    function updateDate(card) {
+      const time = card.querySelector('[data-date]');
+      const input = card.querySelector('#due');
+      input.value = task.due;
+      const date = input.valueAsDate;
+      const year = date.getUTCFullYear() + '年';
+      const monthDay = dateFormatter.format(date);
+      const weekday = weekdayFormatter.format(date);
+      time.dateTime = task.due;
+      if (time.firstElementChild) {
+        time.firstElementChild.textContent = monthDay;
+        time.lastElementChild.textContent = year + ' ' + weekday;
+      } else {
+        time.textContent = year + monthDay + ' ' + weekday;
+      }
+    }
+
+    function wireCard() {
+      const card = stage.querySelector('.card');
+      const toggle = card.querySelector('[data-toggle]');
+      const form = card.querySelector('form');
+      const input = form.elements.due;
+      const trigger = card.querySelector('[data-edit]');
+      const inline = card.querySelector('.inline-editor');
+      const dialog = card.querySelector('dialog');
+
+      function closeInline() {
+        inline.hidden = true;
+        trigger.setAttribute('aria-expanded', 'false');
+        trigger.focus();
+      }
+
+      updateCompletion(card);
+      updateDate(card);
+
+      toggle.addEventListener('click', () => {
+        task.completed = !task.completed;
+        updateCompletion(card);
+        announcement.textContent = task.completed ? '任务已完成' : '已取消完成任务';
+      });
+
+      if (inline) {
+        trigger.addEventListener('click', () => {
+          if (!inline.hidden) {
+            closeInline();
+            return;
+          }
+          input.value = task.due;
+          inline.hidden = false;
+          trigger.setAttribute('aria-expanded', 'true');
+          input.focus();
+        });
+        form.addEventListener('keydown', (event) => {
+          if (event.key === 'Escape' && !event.defaultPrevented) closeInline();
+        });
+      }
+
+      if (dialog) {
+        trigger.addEventListener('click', () => {
+          input.value = task.due;
+          dialog.showModal();
+          input.focus();
+        });
+        dialog.addEventListener('close', () => trigger.focus());
+      }
+
+      form.querySelector('[data-cancel]')?.addEventListener('click', () => {
+        if (dialog) dialog.close();
+        else closeInline();
+      });
+
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        task.due = input.value;
+        updateDate(card);
+        if (dialog) dialog.close();
+        if (inline) closeInline();
+        announcement.textContent = '已保存截止日期，' + card.querySelector('[data-date]').textContent;
+      });
+    }
+
+    // `variants` is an array of render functions, one per variant, in picker order.
+    const stage = document.getElementById('stage');
+    const picker = document.querySelector('.proto-picker');
+    const highlight = picker.querySelector('.proto-picker-highlight');
+    const items = [...picker.querySelectorAll('.proto-picker-item:not(.proto-picker-replay)')];
+    let current = 0;
+
+    function moveHighlight() {
+      const el = items[current];
+      highlight.style.width = el.offsetWidth + 'px';
+      highlight.style.transform = `translateX(${el.offsetLeft}px)`;
+    }
+
+    function mount(i) {
+      stage.innerHTML = variants[i]();
+      direction.textContent = directions[i];
+      wireCard();
+    }
+
+    function setActive(i) {
+      if (i < 0 || i >= variants.length) return;
+      const shouldFocusPicker = stage.contains(document.activeElement) || items.includes(document.activeElement);
+      current = i;
+      items.forEach((el, j) => {
+        el.toggleAttribute('data-active', j === i);
+        if (j === i) el.setAttribute('aria-current', 'true');
+        else el.removeAttribute('aria-current');
+      });
+      if (shouldFocusPicker) items[i].focus({ preventScroll: true });
+      moveHighlight();
+      const url = new URL(location);
+      url.searchParams.set('v', i + 1);
+      history.replaceState(null, '', url);
+      mount(i);
+    }
+
+    items.forEach((el, i) => el.addEventListener('click', () => setActive(i)));
+    window.addEventListener('resize', moveHighlight);
+
+    document.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented || stage.querySelector('dialog[open]')) return;
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const num = parseInt(e.key, 10);
+      if (num >= 1 && num <= variants.length) {
+        e.preventDefault();
+        setActive(num - 1);
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const shift = e.key === 'ArrowRight' ? 1 : -1;
+        setActive((current + shift + variants.length) % variants.length);
+      }
+    });
+
+    const requested = parseInt(new URLSearchParams(location.search).get('v'), 10);
+    setActive(requested >= 1 && requested <= variants.length ? requested - 1 : 0);
+    // Enable the slide only after first paint, so load doesn't animate.
+    requestAnimationFrame(() => requestAnimationFrame(() => picker.setAttribute('data-ready', '')));
+  </script>
+</body>
+</html>

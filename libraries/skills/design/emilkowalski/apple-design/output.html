@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>今天的任务</title>
+  <style>
+    :root { color-scheme: light; font: 100%/1.5 system-ui, -apple-system, sans-serif; color: #202b3a; background: #edf1f2; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; min-height: 100dvh; }
+    button { font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    button:focus-visible { outline: 3px solid #477e8c; outline-offset: 4px; }
+    .app { min-height: 100vh; min-height: 100dvh; padding: max(32px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left)); background: radial-gradient(circle at 85% 0%, #d9e9e6 0, transparent 34%), #edf1f2; }
+    .content { max-width: 560px; margin: 0 auto; }
+    .eyebrow { margin: 0 0 8px; color: #607c78; font-size: .75rem; font-weight: 750; letter-spacing: .12em; }
+    h1 { margin: 0; font-size: clamp(2rem, 8vw, 2.8rem); line-height: 1.1; letter-spacing: -.045em; }
+    .intro { margin: 10px 0 32px; color: #66757d; }
+    .section-label { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 12px; color: #697a7f; font-size: .78rem; font-weight: 700; letter-spacing: .06em; }
+    .task { width: 100%; display: flex; align-items: center; gap: 15px; text-align: left; padding: 19px; border: 1px solid rgba(255,255,255,.9); border-radius: 20px; background: rgba(255,255,255,.85); color: inherit; box-shadow: 0 12px 32px rgba(41,65,67,.07); transition: transform 120ms ease, background 120ms ease; }
+    .task:active { transform: scale(.985); background: #f5faf8; }
+    .task-icon { display: grid; place-items: center; flex: 0 0 42px; height: 42px; border-radius: 14px; background: #dcece6; color: #3f7969; }
+    .task-copy { flex: 1; min-width: 0; }
+    .task-title { display: block; font-size: 1rem; font-weight: 700; }
+    .task-meta { display: block; margin-top: 3px; color: #708087; font-size: .84rem; }
+    .chevron { color: #8e9c9f; font-size: 1.35rem; line-height: 1; }
+    .overlay { position: fixed; inset: 0; z-index: 10; display: flex; justify-content: center; align-items: flex-end; isolation: isolate; }
+    .overlay[hidden] { display: none; }
+    .scrim { position: absolute; inset: 0; background: rgba(20, 35, 39, .38); opacity: 0; }
+    .sheet { position: relative; width: min(100%, 560px); max-height: min(88vh, 88dvh); display: flex; flex-direction: column; overflow: hidden; border: 1px solid rgba(255,255,255,.8); border-bottom: 0; border-radius: 28px 28px 0 0; background: rgba(250, 252, 251, .96); box-shadow: 0 -12px 60px rgba(26, 46, 45, .18), 0 -2px 10px rgba(26,46,45,.05); backdrop-filter: blur(24px) saturate(130%); transform: translate3d(0, 100%, 0); }
+    .drag-area { flex: 0 0 auto; height: 34px; display: grid; place-items: center; touch-action: none; cursor: grab; }
+    .drag-area:active { cursor: grabbing; }
+    .handle { width: 38px; height: 5px; border-radius: 99px; background: #aebbb8; }
+    .sheet-content { overflow-y: auto; overscroll-behavior: contain; padding: 0 max(24px, env(safe-area-inset-right)) max(30px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); }
+    .sheet-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .sheet-kicker { color: #608077; font-size: .75rem; font-weight: 750; letter-spacing: .1em; }
+    .close { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: #e8eeeb; color: #4d615c; transition: background 120ms ease, transform 120ms ease; }
+    .close:active { transform: scale(.93); background: #d9e4df; }
+    .close svg { width: 19px; height: 19px; }
+    h2 { margin: 24px 0 10px; font-size: clamp(1.7rem, 7vw, 2.15rem); line-height: 1.16; letter-spacing: -.035em; }
+    .description { margin: 0; color: #566762; line-height: 1.7; }
+    .details { margin: 30px 0 0; padding: 18px 0 4px; border-top: 1px solid #dfe8e4; }
+    .details dt { color: #748680; font-size: .8rem; font-weight: 650; }
+    .details dd { margin: 5px 0 0; color: #263c35; font-weight: 700; }
+    .dismiss-hint { margin: 32px 0 0; color: #83928d; font-size: .78rem; text-align: center; }
+    @media (min-width: 620px) { .sheet { margin-bottom: 20px; border: 1px solid rgba(255,255,255,.8); border-radius: 28px; } }
+    @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { .sheet { background: #fff; backdrop-filter: none; border-color: #879891; } }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0s !important; scroll-behavior: auto !important; } }
+  </style>
+</head>
+<body>
+  <main class="app" id="app">
+    <div class="content">
+      <p class="eyebrow">YOUR SPACE · 任务</p>
+      <h1>今天的任务</h1>
+      <p class="intro">把注意力留给重要的事。</p>
+      <div class="section-label"><span>待处理</span><span>1 项</span></div>
+      <button class="task" id="open" type="button" aria-haspopup="dialog">
+        <span class="task-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M5 12.5l4.3 4.3L19 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span class="task-copy"><span class="task-title">准备产品演示</span><span class="task-meta">截止日期：周五</span></span>
+        <span class="chevron" aria-hidden="true">›</span>
+      </button>
+    </div>
+  </main>
+  <div class="overlay" id="overlay" hidden>
+    <div class="scrim" id="scrim" aria-hidden="true"></div>
+    <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="title" aria-describedby="description">
+      <div class="drag-area" id="drag-area" aria-hidden="true"><div class="handle"></div></div>
+      <div class="sheet-content">
+        <div class="sheet-header">
+          <span class="sheet-kicker">任务详情</span>
+          <button class="close" id="close" type="button" aria-label="关闭详情"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+        </div>
+        <h2 id="title">准备产品演示</h2>
+        <p class="description" id="description">整理功能演示流程，和团队一起确认重点。</p>
+        <dl class="details"><dt>截止日期</dt><dd>周五</dd></dl>
+        <p class="dismiss-hint" aria-hidden="true">下滑或点击关闭按钮返回</p>
+      </div>
+    </section>
+  </div>
+  <script>
+    (() => {
+      const app = document.querySelector('#app');
+      const overlay = document.querySelector('#overlay');
+      const scrim = document.querySelector('#scrim');
+      const sheet = document.querySelector('#sheet');
+      const handle = document.querySelector('#drag-area');
+      const openButton = document.querySelector('#open');
+      const closeButton = document.querySelector('#close');
+      const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+      let position = 0, velocity = 0, target = 0, frame = 0, previousTime = 0;
+      let intendedOpen = false, drag = null, returnFocus = openButton;
+      const closedPosition = () => sheet.offsetHeight + (innerWidth >= 620 ? 40 : 0);
+      function render() {
+        const progress = Math.max(0, Math.min(1, 1 - position / Math.max(1, closedPosition())));
+        sheet.style.transform = `translate3d(0, ${position}px, 0)`;
+        scrim.style.opacity = progress;
+      }
+      function finishClosed() {
+        overlay.hidden = true;
+        app.inert = false;
+        if (returnFocus && returnFocus.isConnected) returnFocus.focus({ preventScroll: true });
+      }
+      function stopAnimation() { if (frame) cancelAnimationFrame(frame); frame = 0; previousTime = 0; }
+      function animate(time) {
+        if (!previousTime) previousTime = time;
+        const dt = Math.min((time - previousTime) / 1000, .032);
+        previousTime = time;
+        // Critically damped spring; retargeting preserves the current position and velocity.
+        const omega = 20;
+        velocity += (-2 * omega * velocity - omega * omega * (position - target)) * dt;
+        position += velocity * dt;
+        if (Math.abs(position - target) < .4 && Math.abs(velocity) < 4) {
+          position = target; velocity = 0; stopAnimation(); render();
+          if (!intendedOpen) finishClosed();
+          return;
+        }
+        render(); frame = requestAnimationFrame(animate);
+      }
+      function settle(isOpen, releaseVelocity = velocity) {
+        intendedOpen = isOpen;
+        target = isOpen ? 0 : closedPosition();
+        velocity = releaseVelocity;
+        stopAnimation();
+        if (reducedMotion.matches) {
+          position = target; velocity = 0; render();
+          if (!isOpen) finishClosed();
+        } else frame = requestAnimationFrame(animate);
+      }
+      function openSheet() {
+        if (overlay.hidden) {
+          returnFocus = document.activeElement;
+          overlay.hidden = false;
+          app.inert = true;
+          position = closedPosition(); velocity = 0; render();
+        }
+        drag = null;
+        settle(true);
+        closeButton.focus({ preventScroll: true });
+      }
+      function closeSheet() { if (!overlay.hidden) { drag = null; settle(false); } }
+      openButton.addEventListener('click', openSheet);
+      closeButton.addEventListener('click', closeSheet);
+      scrim.addEventListener('click', closeSheet);
+      document.addEventListener('keydown', event => {
+        if (overlay.hidden) return;
+        if (event.key === 'Escape') { event.preventDefault(); closeSheet(); }
+        if (event.key === 'Tab') {
+          // The close button is currently the only focusable control in the sheet.
+          event.preventDefault(); closeButton.focus();
+        }
+      });
+      handle.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        stopAnimation();
+        handle.setPointerCapture(event.pointerId);
+        drag = { id: event.pointerId, startY: event.clientY, startPosition: position, samples: [{ y: event.clientY, t: performance.now() }], moved: false };
+      });
+      handle.addEventListener('pointermove', event => {
+        if (!drag || event.pointerId !== drag.id) return;
+        const delta = event.clientY - drag.startY;
+        if (!drag.moved && Math.abs(delta) < 6) return;
+        drag.moved = true;
+        const raw = drag.startPosition + delta;
+        // Resist upward movement past the open edge; downward movement follows the finger.
+        position = raw < 0 ? raw * .25 / (1 + Math.abs(raw) / 200) : raw;
+        const now = performance.now();
+        drag.samples.push({ y: event.clientY, t: now });
+        drag.samples = drag.samples.filter(sample => now - sample.t <= 100);
+        render();
+      });
+      function endDrag(event, cancelled = false) {
+        if (!drag || event.pointerId !== drag.id) return;
+        const current = drag;
+        drag = null;
+        if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+        if (cancelled || !current.moved) { settle(true, 0); return; }
+        const now = performance.now();
+        current.samples.push({ y: event.clientY, t: now });
+        const recent = current.samples.filter(sample => now - sample.t <= 100);
+        const first = recent[0], last = recent[recent.length - 1];
+        const speed = first && last && last.t > first.t ? Math.max(-2500, Math.min(2500, (last.y - first.y) / (last.t - first.t) * 1000)) : 0;
+        const projected = position + speed * .18;
+        settle(projected < closedPosition() * .42, speed);
+      }
+      handle.addEventListener('pointerup', event => endDrag(event));
+      handle.addEventListener('pointercancel', event => endDrag(event, true));
+      handle.addEventListener('lostpointercapture', event => { if (drag && drag.id === event.pointerId) endDrag(event, true); });
+      reducedMotion.addEventListener('change', () => { if (!overlay.hidden && !drag) settle(intendedOpen, 0); });
+      window.addEventListener('resize', () => { if (!overlay.hidden && !drag) { target = intendedOpen ? 0 : closedPosition(); render(); } });
+    })();
+  </script>
+</body>
+</html>

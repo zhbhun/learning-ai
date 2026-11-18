@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>报告生成</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 32px; font: 16px/1.5 system-ui, sans-serif; background: #f1f4f8; color: #182234; }
+    main { max-width: 680px; margin: auto; background: white; padding: 28px; border-radius: 18px; box-shadow: 0 10px 35px #18223415; }
+    h1 { margin: 0 0 8px; font-size: 26px; }
+    p { color: #586579; }
+    button { font: inherit; border: 0; background: #385cd1; color: white; padding: 10px 15px; border-radius: 8px; cursor: pointer; }
+    button.secondary { background: #e9edf6; color: #253554; }
+    button:disabled { opacity: .6; cursor: wait; }
+    button:focus-visible { outline: 3px solid #91a8ff; outline-offset: 3px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .state { display: grid; min-height: 134px; margin-top: 20px; border-top: 1px solid #e6eaf0; }
+    .state > * { grid-area: 1 / 1; align-self: start; }
+    .state [hidden] { display: none; }
+    .status { display: flex; align-items: center; gap: 10px; padding-top: 18px; color: #586579; }
+    .spinner { width: 18px; height: 18px; flex: none; border: 2px solid #dce4fb; border-top-color: #385cd1; border-radius: 50%; animation: spin .8s linear infinite; }
+    .status.leaving { animation: fade-out 120ms ease-out both; }
+    .result { display: flex; gap: 12px; padding-top: 18px; }
+    .success-icon { display: grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: #fff; background: #25845c; animation: icon-in 220ms cubic-bezier(.2,.8,.2,1) both; }
+    .result-copy { animation: content-in 220ms 40ms cubic-bezier(.2,.8,.2,1) both; }
+    .result h2 { margin: 0; font-size: 20px; line-height: 30px; }
+    .result p { margin: 6px 0 0; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes fade-out { to { opacity: 0; } }
+    @keyframes icon-in { from { opacity: 0; transform: translateY(6px) scale(.92); } to { opacity: 1; transform: none; } }
+    @keyframes content-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    @media (prefers-reduced-motion: reduce) {
+      .spinner { animation: none; }
+      .status.leaving, .success-icon, .result-copy { animation: none; }
+      .status.leaving { opacity: 0; }
+    }
+    @media (max-width: 480px) { body { padding: 16px; } main { padding: 22px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>项目周报</h1>
+    <p>生成一份本周进度摘要。</p>
+    <div class="actions">
+      <button id="generate" type="button">生成报告</button>
+      <button id="reset" class="secondary" type="button">重置</button>
+    </div>
+    <section class="state" aria-label="报告状态">
+      <p id="ready">准备生成</p>
+      <div id="loading" class="status" hidden aria-hidden="true"><span class="spinner"></span><span>正在生成…</span></div>
+      <div id="result" class="result" hidden>
+        <span class="success-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M4 9.2 7.4 12.5 14 5.7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <div class="result-copy"><h2>报告已生成</h2><p>本周完成 8 项任务，还有 3 项进行中。</p></div>
+      </div>
+    </section>
+    <div id="announcement" class="sr-only" role="status" aria-atomic="true"></div>
+  </main>
+  <script>
+    const generate = document.querySelector('#generate');
+    const reset = document.querySelector('#reset');
+    const ready = document.querySelector('#ready');
+    const loading = document.querySelector('#loading');
+    const result = document.querySelector('#result');
+    const announcement = document.querySelector('#announcement');
+    let generationTimer, exitTimer;
+    let run = 0;
+
+    function cancelPending() {
+      run += 1;
+      clearTimeout(generationTimer);
+      clearTimeout(exitTimer);
+      loading.classList.remove('leaving');
+    }
+
+    generate.addEventListener('click', () => {
+      if (generate.disabled) return;
+      cancelPending();
+      const currentRun = run;
+      generate.disabled = true;
+      ready.hidden = true;
+      result.hidden = true;
+      loading.hidden = false;
+      announcement.textContent = '正在生成报告';
+      generationTimer = setTimeout(() => {
+        if (currentRun !== run) return;
+        loading.classList.add('leaving');
+        result.hidden = false;
+        generate.disabled = false;
+        announcement.textContent = '报告已生成。本周完成 8 项任务，还有 3 项进行中。';
+        exitTimer = setTimeout(() => {
+          if (currentRun !== run) return;
+          loading.hidden = true;
+          loading.classList.remove('leaving');
+        }, 120);
+      }, 600);
+    });
+
+    reset.addEventListener('click', () => {
+      cancelPending();
+      loading.hidden = true;
+      result.hidden = true;
+      ready.hidden = false;
+      generate.disabled = false;
+      announcement.textContent = '已重置，准备生成';
+    });
+  </script>
+</body>
+</html>

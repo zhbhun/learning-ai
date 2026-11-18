@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>卡片轨道性能</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 32px; font: 16px/1.5 system-ui, sans-serif; background: #f1f4f8; color: #182234; }
+    main { max-width: 680px; margin: auto; background: white; padding: 28px; border-radius: 18px; box-shadow: 0 10px 35px #18223415; }
+    h1 { margin: 0 0 8px; font-size: 26px; }
+    p { color: #586579; }
+    button { font: inherit; border: 0; background: #385cd1; color: white; padding: 10px 15px; border-radius: 8px; cursor: pointer; }
+    button.secondary { background: #e9edf6; color: #253554; }
+    .row { display: flex; gap: 10px; align-items: center; }
+    .row > * { flex: 1; }
+    .track { height: 310px; overflow: auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+    .tile { position: relative; height: 26px; font-size: 12px; overflow: hidden; }
+    .tile::before { content: ""; position: absolute; inset: 0; background: #d4e1ff; border-radius: 4px; transform: scaleX(.7); transform-origin: left; }
+    .tile span { position: relative; display: block; width: 70%; text-align: center; white-space: nowrap; }
+    .track.started .tile::before { animation: pulse 1131ms ease-in-out infinite; animation-delay: var(--phase); animation-play-state: paused; }
+    .track.running .tile::before { animation-play-state: running; }
+    @keyframes pulse {
+      0%, 100% { transform: scaleX(.7); }
+      25% { transform: scaleX(.95); }
+      75% { transform: scaleX(.45); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .track.started .tile::before { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>卡片轨道</h1>
+    <p>点击开始运行 5 秒，再用性能工具观察。</p>
+    <div class="row"><button id="start">开始</button><button class="secondary" id="stop">停止</button></div>
+    <p id="status" role="status">已停止</p>
+    <div class="track" id="track"></div>
+  </main>
+  <script>
+    const track = document.querySelector('#track');
+    const status = document.querySelector('#status');
+    const fragment = document.createDocumentFragment();
+    for (let i = 0; i < 160; i++) {
+      const tile = document.createElement('div');
+      const label = document.createElement('span');
+      tile.className = 'tile';
+      tile.style.setProperty('--phase', `${-i * 180}ms`);
+      label.textContent = `卡片 ${i + 1}`;
+      tile.append(label);
+      fragment.append(tile);
+    }
+    track.append(fragment);
+
+    let timer;
+    function stop() {
+      clearTimeout(timer);
+      track.classList.remove('running');
+      status.textContent = '已停止';
+    }
+    document.querySelector('#start').addEventListener('click', () => {
+      clearTimeout(timer);
+      track.classList.add('started', 'running');
+      status.textContent = '运行中';
+      timer = setTimeout(stop, 5000);
+    });
+    document.querySelector('#stop').addEventListener('click', stop);
+  </script>
+</body>
+</html>

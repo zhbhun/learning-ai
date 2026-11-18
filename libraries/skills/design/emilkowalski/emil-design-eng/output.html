@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>任务工具栏</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root { color-scheme: light; --ink: #1b273b; --muted: #66758a; --blue: #385cd1; --ease-out: cubic-bezier(.23, 1, .32, 1); }
+    body { margin: 0; padding: 32px 20px; font: 16px/1.5 system-ui, sans-serif; color: var(--ink); background: #f1f4f8; }
+    main { max-width: 680px; margin: auto; padding: 28px; border-radius: 18px; background: white; box-shadow: 0 10px 35px #18223415; }
+    h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: -.02em; }
+    .intro { margin: 0 0 24px; color: #586579; }
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, input:focus-visible { outline: 3px solid #8ca8ff; outline-offset: 2px; }
+    .toolbar { display: flex; gap: 10px; align-items: stretch; }
+    .task-input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid #c9d1df; border-radius: 9px; color: var(--ink); background: white; }
+    .task-input::placeholder { color: #8290a3; }
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 9px 15px; border: 1px solid transparent; border-radius: 9px; font-weight: 600; white-space: nowrap; transition: transform 120ms var(--ease-out), background-color 120ms ease; }
+    .primary { color: white; background: var(--blue); }
+    .secondary { color: #253554; background: #e9edf6; }
+    @media (hover: hover) and (pointer: fine) { .primary:hover { background: #2d4fbf; } .secondary:hover, .menu-item:hover { background: #dfe6f4; } }
+    body[data-input="pointer"] .button:active, body[data-input="pointer"] .menu-item:active { transform: scale(.97); }
+    .filter-wrap { position: relative; flex: none; }
+    .filter-wrap > .button { height: 100%; }
+    .chevron { width: 14px; height: 14px; flex: none; }
+    .menu { position: absolute; z-index: 2; top: calc(100% + 8px); right: 0; width: 176px; padding: 6px; border: 1px solid #e0e6ef; border-radius: 12px; background: white; box-shadow: 0 10px 28px #1b273b24, 0 2px 6px #1b273b0d; }
+    .menu[data-side="top"] { top: auto; bottom: calc(100% + 8px); }
+    .menu[hidden] { display: none; }
+    .menu-item { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 40px; padding: 8px 10px; border: 0; border-radius: 7px; color: var(--ink); background: transparent; text-align: left; transition: transform 120ms var(--ease-out), background-color 120ms ease; }
+    .menu-item[aria-checked="true"] { color: #294dbb; font-weight: 600; }
+    .checkmark { visibility: hidden; font-size: 15px; }
+    .menu-item[aria-checked="true"] .checkmark { visibility: visible; }
+    .list { margin: 24px 0 0; padding: 0; list-style: none; }
+    .list li { border-top: 1px solid #e6eaf0; }
+    .list li[hidden] { display: none; }
+    .task-label { display: flex; align-items: flex-start; gap: 11px; padding: 14px 2px; cursor: pointer; overflow-wrap: anywhere; }
+    .task-label input { flex: none; width: 17px; height: 17px; margin: 4px 0 0; accent-color: var(--blue); }
+    .task-label input:checked + span { color: #7a8798; text-decoration: line-through; }
+    .empty { margin: 0; padding: 20px 2px 4px; border-top: 1px solid #e6eaf0; color: var(--muted); font-size: 14px; }
+    .empty[hidden] { display: none; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    @media (max-width: 430px) { main { padding: 22px 18px; } .toolbar { flex-wrap: wrap; } .task-input { flex-basis: 100%; } .toolbar > .primary { flex: 1; } }
+    @media (prefers-reduced-motion: reduce) { .button, .menu-item { transition: none; } body[data-input="pointer"] .button:active, body[data-input="pointer"] .menu-item:active { transform: none; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>任务清单</h1>
+    <p class="intro">管理今天要做的事情。</p>
+    <form class="toolbar" id="task-form">
+      <label class="sr-only" for="text">任务名称</label>
+      <input class="task-input" id="text" placeholder="添加任务" autocomplete="off">
+      <button class="button primary" type="submit">添加</button>
+      <div class="filter-wrap">
+        <button class="button secondary" id="filter" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu">
+          <span id="filter-label">筛选</span>
+          <svg class="chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="menu" id="menu" role="menu" aria-label="筛选任务" hidden>
+          <button class="menu-item" type="button" role="menuitemradio" aria-checked="true" data-filter="all" tabindex="-1"><span>全部</span><span class="checkmark" aria-hidden="true">✓</span></button>
+          <button class="menu-item" type="button" role="menuitemradio" aria-checked="false" data-filter="open" tabindex="-1"><span>未完成</span><span class="checkmark" aria-hidden="true">✓</span></button>
+        </div>
+      </div>
+    </form>
+    <ul class="list" id="list">
+      <li><label class="task-label"><input type="checkbox"><span>整理会议纪要</span></label></li>
+      <li><label class="task-label"><input type="checkbox"><span>发送项目周报</span></label></li>
+    </ul>
+    <p class="empty" id="empty" hidden></p>
+    <p class="sr-only" id="status" role="status" aria-live="polite"></p>
+  </main>
+  <script>
+    const form = document.querySelector('#task-form');
+    const input = document.querySelector('#text');
+    const list = document.querySelector('#list');
+    const empty = document.querySelector('#empty');
+    const status = document.querySelector('#status');
+    const trigger = document.querySelector('#filter');
+    const filterLabel = document.querySelector('#filter-label');
+    const menu = document.querySelector('#menu');
+    const items = [...menu.querySelectorAll('[role="menuitemradio"]')];
+    let mode = 'all';
+
+    document.addEventListener('pointerdown', () => { document.body.dataset.input = 'pointer'; }, true);
+    document.addEventListener('keydown', () => { document.body.dataset.input = 'keyboard'; }, true);
+
+    function updateList() {
+      let visible = 0;
+      for (const task of list.children) {
+        task.hidden = mode === 'open' && task.querySelector('input').checked;
+        if (!task.hidden) visible++;
+      }
+      empty.hidden = visible > 0;
+      empty.textContent = mode === 'open' && list.children.length ? '没有未完成的任务。' : '还没有任务，添加一个吧。';
+    }
+    function positionMenu() {
+      const rect = trigger.getBoundingClientRect();
+      const menuHeight = menu.offsetHeight;
+      menu.dataset.side = innerHeight - rect.bottom < menuHeight + 16 && rect.top >= menuHeight + 16 ? 'top' : 'bottom';
+    }
+    function openMenu(focusEdge = 'selected') {
+      menu.hidden = false;
+      trigger.setAttribute('aria-expanded', 'true');
+      positionMenu();
+      const target = focusEdge === 'first' ? items[0] : focusEdge === 'last' ? items[items.length - 1] : items.find(item => item.dataset.filter === mode);
+      target.focus();
+    }
+    function closeMenu(restoreFocus = false) {
+      if (menu.hidden) return;
+      menu.hidden = true;
+      trigger.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) trigger.focus();
+    }
+    trigger.addEventListener('click', () => menu.hidden ? openMenu() : closeMenu());
+    trigger.addEventListener('keydown', event => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (menu.hidden) openMenu(event.key === 'ArrowDown' ? 'first' : 'last');
+      }
+    });
+    menu.addEventListener('keydown', event => {
+      const index = items.indexOf(document.activeElement);
+      if (event.key === 'Escape') { event.preventDefault(); closeMenu(true); }
+      else if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+        event.preventDefault();
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        items[next].focus();
+      }
+    });
+    menu.addEventListener('click', event => {
+      const item = event.target.closest('[data-filter]');
+      if (!item) return;
+      mode = item.dataset.filter;
+      items.forEach(option => option.setAttribute('aria-checked', String(option === item)));
+      filterLabel.textContent = mode === 'all' ? '筛选' : '未完成';
+      updateList();
+      status.textContent = mode === 'all' ? '显示全部任务' : '显示未完成任务';
+      closeMenu(true);
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!menu.hidden && !event.target.closest('.filter-wrap')) closeMenu();
+    });
+    document.addEventListener('focusin', event => {
+      if (!menu.hidden && !event.target.closest('.filter-wrap')) closeMenu();
+    });
+    window.addEventListener('resize', () => { if (!menu.hidden) positionMenu(); });
+    window.addEventListener('scroll', () => { if (!menu.hidden) positionMenu(); }, true);
+    list.addEventListener('change', event => { if (event.target.matches('input[type="checkbox"]')) updateList(); });
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text) { input.focus(); return; }
+      const li = document.createElement('li');
+      const label = document.createElement('label');
+      const checkbox = document.createElement('input');
+      const span = document.createElement('span');
+      label.className = 'task-label';
+      checkbox.type = 'checkbox';
+      span.textContent = text;
+      label.append(checkbox, span);
+      li.append(label);
+      list.append(li);
+      input.value = '';
+      updateList();
+      status.textContent = '已添加任务：' + text;
+      input.focus();
+    });
+  </script>
+</body>
+</html>

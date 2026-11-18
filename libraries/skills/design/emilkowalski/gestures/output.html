@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>任务详情抽屉</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 32px; font: 16px/1.5 system-ui, sans-serif; background: #f1f4f8; color: #182234; }
+    body.modal-open { overflow: hidden; }
+    main { max-width: 680px; margin: auto; background: white; padding: 28px; border-radius: 18px; box-shadow: 0 10px 35px #18223415; }
+    h1 { margin: 0 0 8px; font-size: 26px; }
+    p { color: #586579; }
+    button { font: inherit; border: 0; background: #385cd1; color: white; padding: 10px 15px; min-height: 44px; border-radius: 8px; cursor: pointer; }
+    button:focus-visible { outline: 3px solid #8aa4ff; outline-offset: 3px; }
+    .overlay { position: fixed; inset: 0; display: flex; align-items: flex-end; justify-content: center; isolation: isolate; }
+    .overlay[hidden] { display: none; }
+    .backdrop { position: absolute; inset: 0; background: #10203b; opacity: .5; }
+    .sheet { position: relative; width: 100%; max-width: 560px; max-height: min(90vh, 90dvh); display: flex; flex-direction: column; background: white; color: #182234; border-radius: 20px 20px 0 0; box-shadow: 0 -8px 36px #10203b20; will-change: transform; }
+    .drag-handle { flex: none; height: 48px; display: grid; place-items: center; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+    .drag-handle:active { cursor: grabbing; }
+    .handle { width: 38px; height: 4px; border-radius: 4px; background: #aab4c2; }
+    .content { overflow-y: auto; overscroll-behavior: contain; padding: 0 24px calc(32px + env(safe-area-inset-bottom)); }
+    .content h2 { margin: 0 0 12px; }
+    .hint { margin: 0 0 16px; color: #64748b; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <main id="main">
+    <h1>今天的任务</h1>
+    <p>点击任务查看详情。</p>
+    <button id="open" type="button">查看：准备产品演示</button>
+  </main>
+  <div class="overlay" id="overlay" hidden>
+    <div class="backdrop" aria-hidden="true"></div>
+    <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="title" aria-describedby="drag-hint" tabindex="-1">
+      <div class="drag-handle" aria-hidden="true"><div class="handle"></div></div>
+      <div class="content">
+        <h2 id="title">准备产品演示</h2>
+        <p id="drag-hint" class="hint">向下拖动顶部把手，或使用关闭按钮。</p>
+        <p>整理功能演示流程，和团队一起确认重点。</p>
+        <p>截止日期：周五</p>
+        <button id="close" type="button">关闭详情</button>
+      </div>
+    </section>
+  </div>
+  <script>
+    const overlay = document.querySelector('#overlay');
+    const backdrop = document.querySelector('.backdrop');
+    const sheet = document.querySelector('.sheet');
+    const handle = document.querySelector('.drag-handle');
+    const main = document.querySelector('#main');
+    const openButton = document.querySelector('#open');
+    const closeButton = document.querySelector('#close');
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    let y = 0, animation = 0, gesture = null, previousFocus = null;
+
+    function height() { return sheet.getBoundingClientRect().height; }
+    function paint(position) {
+      y = position;
+      sheet.style.transform = `translate3d(0, ${y}px, 0)`;
+      backdrop.style.opacity = String(.5 * (1 - Math.max(0, Math.min(1, y / height()))));
+    }
+    function stopAnimation() { cancelAnimationFrame(animation); animation = 0; }
+    function finishClose() {
+      overlay.hidden = true;
+      main.inert = false;
+      document.body.classList.remove('modal-open');
+      (previousFocus && previousFocus.isConnected ? previousFocus : openButton).focus();
+    }
+    // A damped spring keeps the current position and release velocity when retargeted.
+    function settle(target, velocity = 0, closing = false) {
+      stopAnimation();
+      if (reducedMotion.matches) {
+        paint(target);
+        if (closing) finishClose();
+        return;
+      }
+      let last = 0;
+      velocity = Math.max(-2500, Math.min(2500, velocity));
+      function frame(now) {
+        if (!last) last = now;
+        const elapsed = Math.min((now - last) / 1000, .032);
+        last = now;
+        // Small integration steps keep the spring stable even after a slow frame.
+        const steps = Math.max(1, Math.ceil(elapsed / .008));
+        const dt = elapsed / steps;
+        let position = y;
+        for (let i = 0; i < steps; i++) {
+          velocity += (-420 * (position - target) - 38 * velocity) * dt;
+          position += velocity * dt;
+        }
+        paint(position);
+        if (Math.abs(position - target) < .5 && Math.abs(velocity) < 5) {
+          paint(target);
+          animation = 0;
+          if (closing) finishClose();
+        } else animation = requestAnimationFrame(frame);
+      }
+      animation = requestAnimationFrame(frame);
+    }
+    function openSheet() {
+      if (!overlay.hidden) return;
+      previousFocus = document.activeElement;
+      overlay.hidden = false;
+      main.inert = true;
+      document.body.classList.add('modal-open');
+      paint(height());
+      closeButton.focus({ preventScroll: true });
+      settle(0);
+    }
+    function closeSheet() {
+      if (overlay.hidden) return;
+      gesture = null;
+      settle(height(), 0, true);
+    }
+    openButton.addEventListener('click', openSheet);
+    closeButton.addEventListener('click', closeSheet);
+    overlay.addEventListener('click', event => {
+      if (event.target === backdrop || event.target === overlay) closeSheet();
+    });
+    document.addEventListener('keydown', event => {
+      if (overlay.hidden) return;
+      if (event.key === 'Escape') { event.preventDefault(); closeSheet(); }
+      if (event.key === 'Tab') {
+        const focusable = [...sheet.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+          .filter(element => !element.disabled && element.getClientRects().length);
+        if (!focusable.length) { event.preventDefault(); sheet.focus(); return; }
+        const first = focusable[0], last = focusable[focusable.length - 1];
+        if (event.shiftKey && (document.activeElement === first || !sheet.contains(document.activeElement))) {
+          event.preventDefault(); last.focus();
+        } else if (!event.shiftKey && (document.activeElement === last || !sheet.contains(document.activeElement))) {
+          event.preventDefault(); first.focus();
+        }
+      }
+    });
+    handle.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
+      stopAnimation();
+      gesture = { id: event.pointerId, startY: event.clientY, startPosition: y, samples: [{ y: event.clientY, time: event.timeStamp }] };
+      handle.setPointerCapture(event.pointerId);
+    });
+    handle.addEventListener('pointermove', event => {
+      if (!gesture || event.pointerId !== gesture.id) return;
+      const raw = gesture.startPosition + event.clientY - gesture.startY;
+      paint(raw < 0 ? raw * .2 : raw);
+      gesture.samples.push({ y: event.clientY, time: event.timeStamp });
+      gesture.samples = gesture.samples.filter(sample => event.timeStamp - sample.time <= 100);
+    });
+    function endGesture(event, cancelled = false) {
+      if (!gesture || event.pointerId !== gesture.id) return;
+      const samples = gesture.samples;
+      const last = { y: event.clientY, time: event.timeStamp };
+      const recent = samples.filter(sample => last.time - sample.time <= 100);
+      const first = recent[0] || last;
+      const velocity = last.time > first.time ? (last.y - first.y) / (last.time - first.time) * 1000 : 0;
+      gesture = null;
+      const dismiss = !cancelled && (y > height() * .45 || (y > 8 && velocity > 500));
+      settle(dismiss ? height() : 0, cancelled ? 0 : velocity, dismiss);
+    }
+    handle.addEventListener('pointerup', event => endGesture(event));
+    handle.addEventListener('pointercancel', event => endGesture(event, true));
+    handle.addEventListener('lostpointercapture', event => endGesture(event, true));
+  </script>
+</body>
+</html>

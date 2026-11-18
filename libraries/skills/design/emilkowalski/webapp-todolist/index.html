@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#f6f7f4">
+  <title>日常清单 — 给每一天一点秩序</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span><span>日常清单<small>DAYLIST</small></span></div>
+      <div class="sidebar-main">
+        <p class="eyebrow">YOUR SPACE</p>
+        <div class="nav-current"><span class="nav-icon" aria-hidden="true">◫</span> 我的任务 <span class="nav-count" id="side-count">0</span></div>
+        <div class="sidebar-note"><span class="sparkle" aria-hidden="true">✳</span><p>把想做的事记下来，<br>一件一件慢慢完成。</p></div>
+      </div>
+      <div class="sidebar-footer"><span class="footer-dot"></span> 为每一天留一点余白</div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar"><span>我的空间 <span class="breadcrumb-sep">/</span> <strong>我的任务</strong></span><span class="top-date" id="top-date"></span></header>
+      <div class="content">
+        <section class="page-intro" aria-labelledby="page-title">
+          <div><div class="intro-label"><span></span> MY TASKS</div><h1 id="page-title">我的任务<span class="title-period">.</span></h1><p>清空脑袋，专注眼前。今天想完成什么？</p></div>
+          <div class="date-card"><span id="date-weekday"></span><strong id="date-day"></strong><span id="date-month"></span></div>
+        </section>
+
+        <section class="overview" aria-label="任务概览">
+          <div class="overview-copy"><div class="overview-kicker"><span class="overview-icon" aria-hidden="true">✳</span> 一点进展，都是向前</div><p>给自己一点时间，<br><strong>把重要的事逐一完成。</strong></p></div>
+          <div class="overview-stats"><div><strong id="total-count">0</strong><span>全部任务</span></div><span class="stats-divider"></span><div><strong id="done-count">0</strong><span>已完成</span></div><div class="progress-ring" id="progress-ring" role="img" aria-label="完成进度 0%"><span id="progress-text">0%</span></div></div>
+        </section>
+
+        <section class="tasks-section" aria-labelledby="tasks-heading">
+          <div class="section-heading"><div><p class="eyebrow">THE LIST</p><h2 id="tasks-heading">任务清单 <span id="heading-count">0</span></h2></div><span class="section-caption">一步一步，做成想做的事</span></div>
+          <form class="quick-add" id="quick-add"><span class="add-leading" aria-hidden="true">＋</span><label class="sr-only" for="new-task">添加任务</label><input id="new-task" name="title" maxlength="200" placeholder="添加一件要做的事..." autocomplete="off" required><button class="primary-button" type="submit"><span aria-hidden="true">＋</span> 添加任务</button></form>
+          <div class="list-toolbar"><div class="filters" role="group" aria-label="筛选任务"><button type="button" class="filter active" data-filter="all" aria-pressed="true">全部 <span id="filter-all-count">0</span></button><button type="button" class="filter" data-filter="active" aria-pressed="false">未完成</button><button type="button" class="filter" data-filter="completed" aria-pressed="false">已完成</button></div><label class="search"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.5"/><path d="m16 16 4 4"/></svg><span class="sr-only">搜索任务</span><input id="search" type="search" placeholder="搜索任务" autocomplete="off"></label></div>
+          <div class="list-meta"><span id="list-label">全部任务</span><span id="list-count">0 项任务</span></div>
+          <ul id="task-list" class="task-list" aria-label="任务列表"></ul>
+          <div class="empty-state" id="empty-state"><div class="empty-illustration" aria-hidden="true"><span class="empty-paper"><i></i><i></i><i></i></span><span class="empty-star">✳</span></div><h3 id="empty-title">从一件小事开始</h3><p id="empty-description">把想做的事写下来，给今天一个清晰的开始。</p></div>
+          <p class="list-footnote"><span aria-hidden="true">✦</span> 生活不必赶路，按自己的节奏就好。</p>
+        </section>
+      </div>
+      <footer class="mobile-footer">为每一天留一点余白 <span>✳</span></footer>
+    </main>
+  </div>
+  <dialog id="edit-dialog" aria-labelledby="dialog-title"><form id="edit-form"><div class="dialog-head"><div><p class="eyebrow">TASK DETAILS</p><h2 id="dialog-title">编辑任务</h2></div><button class="icon-button close-dialog" type="button" aria-label="关闭">×</button></div><label class="field">任务内容<input id="edit-title" maxlength="200" required autocomplete="off"></label><div class="field-row"><label class="field">优先级<select id="edit-priority"><option value="normal">普通优先级</option><option value="high">高优先级</option><option value="low">低优先级</option></select></label><label class="field">截止日期 <span>（可选）</span><input id="edit-date" type="date"></label></div><div class="dialog-actions"><button type="button" class="secondary-button close-dialog">取消</button><button type="submit" class="primary-button">保存修改</button></div></form></dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description"><div class="dialog-head"><div><p class="eyebrow">DELETE TASK</p><h2 id="delete-title">删除这项任务？</h2></div><button class="icon-button close-delete" type="button" aria-label="关闭">×</button></div><p class="delete-description" id="delete-description">删除后无法恢复，请确认是否继续。</p><p class="delete-task-name" id="delete-task-name"></p><div class="dialog-actions"><button type="button" class="secondary-button close-delete">取消</button><button type="button" class="danger-button" id="confirm-delete">确认删除</button></div></dialog>
+  <div class="sr-only" aria-live="polite" id="announcement"></div>
+</body>
+</html>

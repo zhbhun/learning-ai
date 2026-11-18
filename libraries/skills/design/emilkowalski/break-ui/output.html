@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>项目成员</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 32px 32px 120px; font: 16px/1.5 system-ui, sans-serif; background: #f1f4f8; color: #182234; }
+    main { max-width: 680px; margin: auto; background: white; padding: 28px; border-radius: 18px; box-shadow: 0 10px 35px #18223415; }
+    h1 { margin: 0 0 8px; font-size: 26px; }
+    p { color: #586579; }
+    .list { padding: 0; list-style: none; }
+    .list li { border-top: 1px solid #e6eaf0; padding: 14px 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .member { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+    .muted { color: #64748b; font-size: 14px; }
+    .tasks { flex: 0 0 auto; max-width: 100%; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .empty { border-top: 1px solid #e6eaf0; padding: 20px 0 4px; color: #64748b; }
+    .fixture-switch { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 1; display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; width: max-content; max-width: calc(100% - 24px); padding: 4px; border: 1px solid #d1d5db; border-radius: 12px; background: #e5e7eb; box-shadow: 0 3px 12px #18223424; }
+    .fixture-switch.in-flow { position: static; transform: none; margin: 24px auto 0; }
+    .fixture-switch button { border: 0; border-radius: 8px; background: transparent; color: #374151; padding: 7px 10px; font: 13px/1.3 system-ui, sans-serif; cursor: pointer; }
+    .fixture-switch button[aria-pressed="true"] { background: white; color: #111827; box-shadow: 0 1px 3px #0002; }
+    .fixture-switch button:focus-visible { outline: 2px solid #385cd1; outline-offset: 1px; }
+    @media (max-width: 520px) {
+      body { padding: 16px 16px 120px; }
+      main { padding: 22px; }
+      .list li { flex-direction: column; gap: 4px; }
+      .member { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>项目成员</h1>
+    <p id="summary"></p>
+    <ul class="list" id="members"></ul>
+    <p class="empty" id="empty" hidden>暂无项目成员。</p>
+  </main>
+  <nav class="fixture-switch" aria-label="测试数据视图">
+    <button type="button" data-view="normal">普通数据</button>
+    <button type="button" data-view="extreme">极端数据</button>
+    <button type="button" data-view="empty">空列表</button>
+    <button type="button" data-view="one">单个成员</button>
+    <button type="button" data-view="large">1,000 人</button>
+  </nav>
+  <script>
+    const normal = [
+      { name: '林悦', email: 'lin@example.com', role: '设计师', tasks: 12 },
+      { name: '陈晨', email: 'chen@example.com', role: '工程师', tasks: 8 },
+      { name: 'Sam', email: 'sam@example.com', role: '产品经理', tasks: 4 }
+    ];
+    const extreme = [
+      { name: 'Aleksandra Wiśniewska-Kowalczyk', email: 'bartholomew.fitzgerald@northwind-industries-holdings.example.com', role: '平台基础设施高级产品设计工程师', tasks: 1234567890 },
+      { name: 'J', email: 'a@b.test', role: '', tasks: 1 },
+      { name: '王秀英 👩🏽‍💻', email: 'first.last+billing-notifications@example.com', role: '工程师', tasks: 0 },
+      { name: '🦊 Fox', email: 'ops@sub.department.region.example.test', role: null, tasks: 1284 }
+    ];
+    const datasets = {
+      normal, extreme, empty: [], one: [normal[0]],
+      large: Array.from({ length: 1000 }, (_, i) => ({ name: `成员 ${i + 1}`, email: `member${i + 1}@example.com`, role: '成员', tasks: i }))
+    };
+    const number = new Intl.NumberFormat('zh-CN');
+    const switcher = document.querySelector('.fixture-switch');
+    const fitSwitcher = () => switcher.classList.toggle('in-flow', switcher.getBoundingClientRect().height > window.innerHeight * 0.3);
+    new ResizeObserver(fitSwitcher).observe(switcher);
+    window.addEventListener('resize', fitSwitcher);
+    const list = document.getElementById('members');
+    const summary = document.getElementById('summary');
+    const empty = document.getElementById('empty');
+    function render(view) {
+      const members = datasets[view] || normal;
+      summary.textContent = `当前项目共有 ${number.format(members.length)} 位成员。`;
+      empty.hidden = members.length !== 0;
+      const fragment = document.createDocumentFragment();
+      for (const member of members) {
+        const li = document.createElement('li');
+        const details = document.createElement('div');
+        details.className = 'member';
+        const name = document.createElement('strong');
+        name.textContent = member.name;
+        const metadata = document.createElement('div');
+        metadata.className = 'muted';
+        metadata.textContent = member.email + (member.role && member.role.trim() ? ` · ${member.role}` : '');
+        const tasks = document.createElement('span');
+        tasks.className = 'tasks';
+        tasks.textContent = `${number.format(member.tasks)} 个任务`;
+        details.append(name, metadata);
+        li.append(details, tasks);
+        fragment.append(li);
+      }
+      list.replaceChildren(fragment);
+      document.querySelectorAll('[data-view]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.view === view)));
+    }
+    function currentView() {
+      const view = new URLSearchParams(location.hash.slice(1)).get('data');
+      return Object.hasOwn(datasets, view) ? view : 'normal';
+    }
+    document.querySelector('.fixture-switch').addEventListener('click', event => {
+      const button = event.target.closest('[data-view]');
+      if (!button) return;
+      location.hash = `data=${button.dataset.view}`;
+      render(button.dataset.view);
+    });
+    window.addEventListener('hashchange', () => render(currentView()));
+    render(currentView());
+  </script>
+</body>
+</html>
