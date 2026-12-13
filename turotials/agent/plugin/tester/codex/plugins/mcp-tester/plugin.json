@@ -1,0 +1,18 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mcp-tester",
+  "version": "0.4.1",
+  "description": "第 4 课：本地 MCP 工具与实验记录持久化。",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Tester · MCP",
+        "shortDescription": "第四课：新增与查询 MCP 工具",
+        "longDescription": "仅提供实验记录 Skill 和 records MCP 服务，演示本地 SQLite 记录的新增与查询。",
+        "category": "Productivity",
+        "capabilities": [],
+        "defaultPrompt": "使用 Tester · MCP 查询最近的实验记录。"
+      }
+    }
+  }
+}

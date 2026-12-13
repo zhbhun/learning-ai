@@ -1,0 +1,14 @@
+{
+  "name": "codex-plugin-tester",
+  "version": "0.1.0",
+  "description": "第 1B 课：Codex 兼容格式的最小插件。",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Tester . Codex Plugins",
+    "shortDescription": "第一课：Codex 兼容格式",
+    "longDescription": "仅提供自我介绍 Skill，演示 .codex-plugin/plugin.json 与显式声明 skills 路径。",
+    "category": "Productivity",
+    "capabilities": [],
+    "defaultPrompt": "使用 Tester . Codex Plugins 做一次自我介绍。"
+  }
+}

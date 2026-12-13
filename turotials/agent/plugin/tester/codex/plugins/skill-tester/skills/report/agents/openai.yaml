@@ -1,0 +1,6 @@
+interface:
+  display_name: "测试报告"
+  short_description: "汇总插件测试结果"
+  default_prompt: "整理这些插件测试结果"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,121 @@
+import "./verify_frontend_tools.mjs";
+import "./verify_todo_context.mjs";
+import "./verify_todo_deep_link.mjs";
+import { verifyTodoSettings } from "./verify_todo_settings.mjs";
+import { verifyTodoMentions } from "./verify_todo_mentions.mjs";
+import { verifyTodoForm } from "./verify_todo_form.mjs";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { randomUUID } from "node:crypto";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
+
+const root = resolve(import.meta.dirname, "..");
+const server = resolve(process.env.TESTER_APP_SERVER_PATH ?? join(root, "plugins/mcp-app-tester/server/index.mjs"));
+const data = await mkdtemp(join(tmpdir(), "mcp-app-test-"));
+const clients = [];
+async function connect(options = {}) {
+  const client = new Client({ name: "todo-protocol-test", version: "1.0.0" }, options);
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [server], env: { ...getDefaultEnvironment(), TESTER_DATA_DIR: data } }));
+  clients.push(client); return client;
+}
+try {
+  await writeFile(join(data, "records.sqlite3"), "untouched records lesson");
+  const legacyId = randomUUID();
+  const legacyState = JSON.stringify({ revision: 3, draft_revision: 2, draft: { title: "旧的未归属草稿", priority: "high" },
+    selected_ids: [legacyId], todos: [{ id: legacyId, title: "原有任务", priority: "low", completed: false, created_at: "2026-12-08T00:00:00.000Z" }], updated_at: "2026-12-08T00:00:00.000Z" });
+  const legacy = new DatabaseSync(join(data, "todos.sqlite3"));
+  legacy.exec("CREATE TABLE todo_state (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)");
+  legacy.prepare("INSERT INTO todo_state VALUES(1,?)").run(legacyState);
+  legacy.exec("CREATE TABLE todo_chats (chat_id TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  const legacyChat = { chat_revision: 7, draft_revision: 3, draft: { title: "保留已有聊天草稿", priority: "low" }, selected_ids: [legacyId], updated_at: "2026-12-08T00:00:00.000Z" };
+  legacy.prepare("INSERT INTO todo_chats VALUES(?,?)").run("codex:chat-c", JSON.stringify(legacyChat));
+  legacy.close();
+  const client = await connect();
+  const other = await connect();
+  const raw = (name, args = {}, thread = "chat-a", target = client) => target.callTool({ name, arguments: args, ...(thread ? { _meta: { threadId: thread } } : {}) });
+  const call = async (name, args = {}, thread = "chat-a", target = client) => {
+    const output = await raw(name, args, thread, target);
+    assert(!output.isError, JSON.stringify(output.content));
+    assert.deepEqual(JSON.parse(output.content[0].text), output.structuredContent);
+    return output.structuredContent;
+  };
+  const rejects = async (name, args = {}, thread = "chat-a") => assert((await raw(name, args, thread)).isError);
+  const { tools } = await client.listTools();
+  assert.deepEqual(tools.map(t => t.name).sort(), ["add_todo_with_form", "delete_todo", "open_todo_app", "read_todo_settings", "read_todo_state", "search_todo_mentions", "submit_todo_draft", "update_todo", "update_todo_draft", "update_todo_settings"]);
+  const open = tools.find(t => t.name === "open_todo_app");
+  assert.equal(open._meta.ui.resourceUri, "ui://mcp-app-tester/todo.html");
+  assert.deepEqual(open._meta["openai/ui"].entrypoints, [{ type: "global" }, { type: "thread" }]);
+  assert(open.annotations.readOnlyHint);
+  for (const tool of tools.filter(t => t.name !== "open_todo_app")) {
+    assert.deepEqual(tool._meta.ui.visibility, (tool.name.endsWith("_settings") || tool.name === "search_todo_mentions") ? ["app"] : ["app", "model"]);
+    assert.equal(tool._meta.ui.resourceUri, undefined);
+  }
+  const html = (await client.readResource({ uri: open._meta.ui.resourceUri })).contents[0];
+  assert.equal(html.mimeType, "text/html;profile=mcp-app");
+  assert.deepEqual(html._meta["openai/ui"].availableDisplayModes, ["inline", "fullscreen"]);
+  assert.equal(html._meta["openai/ui"].preferredDisplayMode, "inline");
+  assert(html.text.includes('id="form"') && !html.text.includes("/* APP_SCRIPT */"));
+  for (const name of ["open_todo_app", "read_todo_state"]) await rejects(name, {}, null);
+  await rejects("update_todo_draft", { title: "无聊天不能写入", expected_draft_revision: 0 }, null);
+  let a = await call("open_todo_app");
+  let b = await call("open_todo_app", {}, "chat-b", other);
+  assert.equal(a.chat_id, "codex:chat-a"); assert.equal(b.chat_id, "codex:chat-b");
+  assert.deepEqual(a.todos, b.todos); assert.equal(a.todos[0].id, legacyId);
+  assert.equal(a.draft.title, ""); assert(!("selected_ids" in a));
+  assert.equal(b.draft.title, ""); assert(!("selected_ids" in b));
+  a = await call("update_todo_draft", { title: "A 的草稿", priority: "high", expected_draft_revision: a.draft_revision });
+  b = await call("update_todo_draft", { title: "B 的草稿", priority: "low", expected_draft_revision: b.draft_revision }, "chat-b", other);
+  assert.deepEqual(await call("read_todo_state"), a, "Another chat's draft cannot overwrite A");
+  assert.equal(b.draft.title, "B 的草稿"); assert(!("selected_ids" in b));
+  assert.equal(a.revision, b.revision, "Chat-only changes do not advance the shared list version");
+  assert.deepEqual(await call("read_todo_state", {}, "chat-a", other), a, "Same chat shares its state across processes");
+  assert.equal((await call("read_todo_state", { chat_id: "codex:chat-b" })).chat_id, a.chat_id, "Tool arguments cannot override host chat identity");
+  await rejects("update_todo_draft", { title: "stale", expected_draft_revision: 0 });
+  const beforeSubmit = a.draft_revision;
+  a = await call("submit_todo_draft", { expected_draft_revision: beforeSubmit });
+  const addedId = a.todos.find(todo => todo.id !== legacyId).id;
+  assert.equal(a.draft.title, "");
+  b = await call("read_todo_state", {}, "chat-b", other);
+  assert.deepEqual(a.todos, b.todos, "Submitted Todo is visible in every chat");
+  assert.equal(b.draft.title, "B 的草稿", "Submitting A cannot clear B's draft");
+  await rejects("submit_todo_draft", { expected_draft_revision: beforeSubmit });
+  await rejects("submit_todo_draft", { expected_draft_revision: a.draft_revision });
+  a = await call("read_todo_state");
+  const beforeTask = b.chat_revision;
+  a = await call("update_todo", { id: legacyId, priority: "high", completed: true, expected_revision: a.revision });
+  b = await call("read_todo_state", {}, "chat-b", other);
+  assert(b.todos.find(todo => todo.id === legacyId).completed);
+  assert.equal(b.chat_revision, beforeTask, "Shared task changes do not mutate a chat's form");
+  const bDraft = b.draft;
+  // Deleting a shared task must not touch another chat's draft.
+  a = await call("delete_todo", { id: addedId, expected_revision: a.revision });
+  b = await call("read_todo_state", {}, "chat-b", other);
+  assert(!("selected_ids" in b)); assert.deepEqual(b.draft, bDraft);
+  await rejects("update_todo", { id: legacyId, expected_revision: a.revision - 1, title: "stale" });
+  await rejects("update_todo", { id: legacyId, expected_revision: a.revision, title: " " });
+  const restarted = await connect();
+  assert.deepEqual(await call("read_todo_state", {}, "chat-a", restarted), a);
+  assert.deepEqual(await call("read_todo_state", {}, "chat-b", restarted), b);
+  const chatgpt = await client.callTool({ name: "read_todo_state", arguments: {}, _meta: { "openai/session": "chat-a" } });
+  assert.equal(chatgpt.structuredContent.chat_id, "chatgpt:chat-a");
+  assert(!("selected_ids" in chatgpt.structuredContent));
+  const inspect = new DatabaseSync(join(data, "todos.sqlite3"), { readOnly: true });
+  assert.equal(inspect.prepare("SELECT value FROM todo_state WHERE id=1").get().value, legacyState, "Legacy draft and selection remain archived intact");
+  const migrated = JSON.parse(inspect.prepare("SELECT value FROM todo_chats WHERE chat_id=?").get("codex:chat-c").value);
+  const { selected_ids: obsolete, ...retainedChat } = legacyChat;
+  assert.deepEqual(migrated, retainedChat, "Remove legacy persisted selection and retain draft/versions");
+  for (const row of inspect.prepare("SELECT value FROM todo_chats").all()) assert(!("selected_ids" in JSON.parse(row.value)));
+  inspect.close();
+  assert.equal(await readFile(join(data, "records.sqlite3"), "utf8"), "untouched records lesson");
+  await verifyTodoSettings({ client, other, connect });
+  await verifyTodoMentions({ client, other, connect });
+  await verifyTodoForm({ client, other, connect });
+  console.log(JSON.stringify({ server, checks: ["UI resource and display modes", "legacy Todo migration and archive preserved", "missing chat identity rejected", "drafts isolated across two chats", "same chat syncs across processes", "chat changes leave list version alone", "submission shares list but clears only own draft", "task edits keep other drafts untouched", "persisted selection removed without losing drafts", "stale/invalid writes rejected", "chat drafts survive restart", "original record data untouched"] }, null, 2));
+} finally {
+  for (const client of clients) await client.close();
+  await rm(data, { recursive: true, force: true });
+}

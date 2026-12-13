@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mcp-app-tester",
+  "version": "0.20.0",
+  "description": "第 6 课：Todo 应用，共享待办列表，按聊天隔离表单，卡片内单选关联上下文。",
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/setup/SKILL.md",
+      "interface": {
+        "displayName": "Tester · MCP App",
+        "shortDescription": "Todo 任务选择与 agent 协作",
+        "longDescription": "可在卡片中新增、完成和删除待办，也可让 agent 填写共享草稿、提交待办和修改状态，草稿按聊天隔离，点击任务行单选，选择仅保留在卡片内，选中任务自动关联模型上下文，支持向 agent 发送调整要求，界面自动同步，支持在聊天卡片与展开模式中使用，可通过 WebMCP 操作当前界面，并提供侧栏与聊天标签的固定入口，可在插件详情页配置默认优先级和默认筛选，支持在聊天输入框通过 @ 搜索并引用任务，支持复制任务深链接，点击后打开 Todo 并自动选中任务，可通过原生补充表单新增任务，提交后新增，取消不写入。",
+        "category": "Productivity",
+        "capabilities": [
+          "Interactive"
+        ],
+        "defaultPrompt": "打开 Tester · MCP App 的 Todo 应用。"
+      }
+    }
+  }
+}

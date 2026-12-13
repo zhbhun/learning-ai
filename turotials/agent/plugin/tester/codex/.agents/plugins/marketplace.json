@@ -1,0 +1,104 @@
+{
+  "name": "codex-plugin-tester",
+  "interface": {
+    "displayName": "codex-plugin-tester"
+  },
+  "plugins": [
+    {
+      "name": "agent-plugin-tester",
+      "source": {
+        "source": "local",
+        "path": "./plugins/agent-plugin-tester"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "codex-plugin-tester",
+      "source": {
+        "source": "local",
+        "path": "./plugins/codex-plugin-tester"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "skill-tester",
+      "source": {
+        "source": "local",
+        "path": "./plugins/skill-tester"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "skill-resource-tester",
+      "source": {
+        "source": "local",
+        "path": "./plugins/skill-resource-tester"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "mcp-tester",
+      "source": {
+        "source": "local",
+        "path": "./plugins/mcp-tester"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "hook-tester",
+      "source": {
+        "source": "local",
+        "path": "./plugins/hook-tester"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "mcp-app-tester",
+      "source": {
+        "source": "local",
+        "path": "./plugins/mcp-app-tester"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "mcp-http-tester",
+      "source": {
+        "source": "local",
+        "path": "./plugins/mcp-http-tester"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

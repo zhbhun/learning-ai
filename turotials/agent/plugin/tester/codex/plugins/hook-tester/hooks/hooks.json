@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/log-stop.mjs\" \"/Users/zhanghuabin/Projects/learning/ai/turotials/agent/plugin/tester/codex\"",
+            "timeout": 5,
+            "statusMessage": "Hook Tester：记录回复结束事件"
+          }
+        ]
+      }
+    ]
+  }
+}

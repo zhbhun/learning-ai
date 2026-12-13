@@ -1,0 +1,31 @@
+{
+  "name": "codex-plugin-tester",
+  "version": "0.7.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build:mcp-http": "node scripts/build-mcp-http.js",
+    "start:mcp-http": "node plugins/mcp-http-tester/server/index.mjs",
+    "test:mcp-http": "node tests/verify_mcp_http.mjs",
+    "build:mcp": "node scripts/build-mcp.js",
+    "build:mcp-app": "node scripts/build-mcp-app.js",
+    "test:mcp-app": "node tests/verify_mcp_app.mjs",
+    "test:mcp": "node tests/verify_mcp.js",
+    "test:hooks": "node tests/verify_hooks.mjs",
+    "test:plugins": "python3 tests/verify_plugins.py",
+    "test:hook-discovery": "python3 tests/verify_plugins.py",
+    "preview:mcp-app": "node tests/preview_mcp_app.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "2.0.4",
+    "@modelcontextprotocol/server": "2.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "esbuild": "0.28.2"
+  }
+}

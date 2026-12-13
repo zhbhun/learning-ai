@@ -1,0 +1,18 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mcp-http-tester",
+  "version": "0.1.2",
+  "description": "本地 HTTP MCP 与 OAuth 登录授权、令牌校验和刷新示例。",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Tester · HTTP OAuth",
+        "shortDescription": "体验 HTTP MCP 登录与授权",
+        "longDescription": "连接本机 Node.js HTTP MCP 服务，使用演示账号体验 OAuth 授权码与 PKCE、拒绝授权、令牌自动携带和刷新。通过身份查询和回声工具验证授权。",
+        "category": "Productivity",
+        "capabilities": [],
+        "defaultPrompt": "使用 Tester · HTTP OAuth 查看我当前的登录身份。"
+      }
+    }
+  }
+}

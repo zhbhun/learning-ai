@@ -1,0 +1,18 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "agent-plugin-tester",
+  "version": "0.1.0",
+  "description": "第 1A 课：Agent Plugins 可移植格式的最小插件。",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Tester · Agent Plugins",
+        "shortDescription": "第一课：Agent Plugins 格式",
+        "longDescription": "仅提供自我介绍 Skill，演示根目录 plugin.json 与自动发现 skills/。",
+        "category": "Productivity",
+        "capabilities": [],
+        "defaultPrompt": "使用 Tester · Agent Plugins 做一次自我介绍。"
+      }
+    }
+  }
+}

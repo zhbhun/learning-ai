@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "records": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/server/index.mjs"
+      ],
+      "env": {
+        "TESTER_DATA_DIR": "/Users/zhanghuabin/Projects/learning/ai/turotials/agent/plugin/tester/codex/.tester-data"
+      }
+    }
+  }
+}

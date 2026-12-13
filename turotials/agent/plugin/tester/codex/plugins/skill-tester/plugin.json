@@ -1,0 +1,18 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "skill-tester",
+  "version": "0.2.0",
+  "description": "第 2 课：Skill 指令、触发策略和展示元数据。",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Tester · Skills",
+        "shortDescription": "第二课：Skill 触发与执行",
+        "longDescription": "仅提供实验报告 Skill，体验参数追问、报告格式和显式调用策略。",
+        "category": "Productivity",
+        "capabilities": [],
+        "defaultPrompt": "使用 Tester · Skills 整理一份实验报告。"
+      }
+    }
+  }
+}

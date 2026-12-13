@@ -1,0 +1,7 @@
+.tester-data/
+__pycache__/
+node_modules/
+plugins/mcp-tester/server/index.mjs
+plugins/mcp-app-tester/server/index.mjs
+plugins/mcp-app-tester/web/dist/
+plugins/mcp-http-tester/server/index.mjs

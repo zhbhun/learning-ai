@@ -1,0 +1,18 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "skill-resource-tester",
+  "version": "0.3.0",
+  "description": "第 3 课：Skill 附带的脚本、参考规则与模板。",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Tester · Skill Resources",
+        "shortDescription": "第三课：脚本、规则与模板",
+        "longDescription": "仅提供数值统计 Skill，通过 Python 脚本计算，再应用规则和输出模板。",
+        "category": "Productivity",
+        "capabilities": [],
+        "defaultPrompt": "使用 Tester · Skill Resources 统计 [10,20,30]。"
+      }
+    }
+  }
+}
